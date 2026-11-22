@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { Router } from 'express';
 import { z } from 'zod';
-import { getDb } from '../db/connection.ts';
+import { getDb, isMysqlClient } from '../db/connection.ts';
 import { generateOpaqueToken, generateReference, hashPassword, sha256 } from '../lib/crypto.ts';
 import {
   evaluateAutomaticCryptoVerification,
@@ -351,6 +351,7 @@ adminRouter.get('/investors', requireAdmin('investors.view'), async (req, res, n
       .select(
         'users.id',
         'users.email',
+        'users.username',
         'users.account_status',
         'users.last_login_at',
         'users.created_at',
@@ -369,7 +370,7 @@ adminRouter.get('/investors', requireAdmin('investors.view'), async (req, res, n
     const rows = await query;
     const filtered = search
       ? rows.filter((r: any) =>
-          `${r.email} ${r.account_number} ${r.first_name} ${r.last_name} ${r.country_of_residence}`
+          `${r.email} ${r.username || ''} ${r.account_number} ${r.first_name} ${r.last_name} ${r.country_of_residence || ''}`
             .toLowerCase()
             .includes(search)
         )
@@ -385,7 +386,7 @@ adminRouter.get('/investors/:id', requireAdmin('investors.view'), async (req, re
   try {
     const db = getDb();
     const userId = Number(req.params.id);
-    const user = await db('users').where({ id: userId, account_type: 'investor' }).select('id', 'email', 'account_status', 'last_login_at', 'created_at').first();
+    const user = await db('users').where({ id: userId, account_type: 'investor' }).select('id', 'email', 'username', 'account_status', 'last_login_at', 'created_at').first();
     if (!user) {
       res.status(404).json({ error: 'Investor not found.' });
       return;
@@ -469,13 +470,18 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
       middleName: z.string().trim().max(100).optional().default(''),
       lastName: z.string().trim().min(1, 'Last name is required.').max(100),
       email: z.string().trim().email('Valid email address is required.').max(191),
-      telephone: z.string().trim().min(4, 'Telephone number is required.').max(40),
-      dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.'),
-      countryOfResidence: z.string().trim().min(2, 'Country of residence is required.').max(100),
-      residentialAddress: z.string().trim().min(2, 'Residential address is required.').max(255),
-      city: z.string().trim().min(1, 'City is required.').max(100),
-      stateRegion: z.string().trim().min(1, 'State or region is required.').max(100),
-      postalCode: z.string().trim().min(1, 'Postal code is required.').max(40),
+      telephone: z.string().trim().max(40).optional().default(''),
+      dateOfBirth: z
+        .string()
+        .trim()
+        .optional()
+        .default('')
+        .refine((val) => !val || /^\d{4}-\d{2}-\d{2}$/.test(val), 'Date of birth must be YYYY-MM-DD.'),
+      countryOfResidence: z.string().trim().max(100).optional().default(''),
+      residentialAddress: z.string().trim().max(255).optional().default(''),
+      city: z.string().trim().max(100).optional().default(''),
+      stateRegion: z.string().trim().max(100).optional().default(''),
+      postalCode: z.string().trim().max(40).optional().default(''),
       kycStatus: z.enum([
         'not_submitted',
         'submitted',
@@ -493,10 +499,12 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
       return;
     }
 
-    const dob = new Date(parsed.data.dateOfBirth);
-    if (Number.isNaN(dob.getTime())) {
-      res.status(400).json({ error: 'Invalid date of birth.' });
-      return;
+    if (parsed.data.dateOfBirth) {
+      const dob = new Date(parsed.data.dateOfBirth);
+      if (Number.isNaN(dob.getTime())) {
+        res.status(400).json({ error: 'Invalid date of birth.' });
+        return;
+      }
     }
 
     const db = getDb();
@@ -520,6 +528,7 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
 
     const nextKycStatus = existingProfile.kyc_status === 'approved' ? 'approved' : parsed.data.kycStatus;
     const now = new Date();
+    const emptyOptional = isMysqlClient() ? null : '';
     await db.transaction(async (trx) => {
       await trx('users').where({ id: userId }).update({
         email: normalizedEmail,
@@ -538,13 +547,13 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
         first_name: parsed.data.firstName,
         middle_name: parsed.data.middleName || null,
         last_name: parsed.data.lastName,
-        telephone: parsed.data.telephone,
-        date_of_birth: parsed.data.dateOfBirth,
-        country_of_residence: parsed.data.countryOfResidence,
-        residential_address: parsed.data.residentialAddress,
-        city: parsed.data.city,
-        state_region: parsed.data.stateRegion,
-        postal_code: parsed.data.postalCode,
+        telephone: parsed.data.telephone || emptyOptional,
+        date_of_birth: parsed.data.dateOfBirth || emptyOptional,
+        country_of_residence: parsed.data.countryOfResidence || emptyOptional,
+        residential_address: parsed.data.residentialAddress || emptyOptional,
+        city: parsed.data.city || emptyOptional,
+        state_region: parsed.data.stateRegion || emptyOptional,
+        postal_code: parsed.data.postalCode || emptyOptional,
         kyc_status: nextKycStatus,
         updated_at: now,
       });
@@ -581,7 +590,7 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
 
     const updatedUser = await db('users')
       .where({ id: userId })
-      .select('id', 'email', 'account_status', 'last_login_at', 'created_at')
+      .select('id', 'email', 'username', 'account_status', 'last_login_at', 'created_at')
       .first();
     const updatedProfile = await db('investor_profiles').where({ user_id: userId }).first();
 

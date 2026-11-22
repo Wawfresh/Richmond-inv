@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { CorporateLayout } from '../../components/Layout';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest } from '../../lib/api';
@@ -47,13 +48,13 @@ export function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Email Address</label>
+              <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Email Address or Username</label>
               <input
-                type="email"
+                type="text"
                 required
                 autoCapitalize="none"
                 autoCorrect="off"
-                autoComplete="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
@@ -72,7 +73,7 @@ export function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] disabled:opacity-60"
+              className="w-full py-3 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] disabled:opacity-60 cursor-pointer"
             >
               {submitting ? 'Signing In...' : 'Sign In'}
             </button>
@@ -85,7 +86,7 @@ export function LoginPage() {
             <div>
               New investor?{' '}
               <Link to="/register" className="text-[#0B172A] font-semibold hover:underline">
-                Complete investor registration
+                Register here
               </Link>
             </div>
           </div>
@@ -98,11 +99,13 @@ export function LoginPage() {
 export function RegisterPage() {
   const { applyAuthSession, refreshSession } = useAuth();
   const navigate = useNavigate();
+  const [showOptional, setShowOptional] = useState(false);
   const [form, setForm] = useState({
     firstName: '',
     middleName: '',
     lastName: '',
     email: '',
+    username: '',
     telephone: '',
     dateOfBirth: '',
     countryOfResidence: '',
@@ -138,37 +141,30 @@ export function RegisterPage() {
 
   return (
     <CorporateLayout>
-      <div className="max-w-3xl mx-auto px-6 py-14">
+      <div className="max-w-2xl mx-auto px-6 py-14">
         <div className="bg-white border border-[#E5E8EE] p-8 sm:p-10 space-y-6">
           <div className="space-y-1 border-b border-[#E5E8EE] pb-5">
-            <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">Investor Onboarding</div>
-            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0B172A]">Investor Account Registration</h1>
+            <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">Create Account</div>
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#0B172A]">Sign Up</h1>
             <p className="text-sm text-[#4A5260]">
-              Enter accurate legal and residential information. Your account number is issued immediately upon registration.
+              Enter your account details below to register. Your shareholder account number is issued immediately.
             </p>
           </div>
 
           {error && <div className="p-3 border border-[#991B1B]/30 bg-[#991B1B]/5 text-xs text-[#991B1B]">{error}</div>}
 
           <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Required Account Information */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">First Name *</label>
                 <input
                   type="text"
                   required
+                  autoComplete="given-name"
                   value={form.firstName}
                   onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Middle Name</label>
-                <input
-                  type="text"
-                  value={form.middleName}
-                  onChange={(e) => setForm({ ...form, middleName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
               <div>
@@ -176,98 +172,42 @@ export function RegisterPage() {
                 <input
                   type="text"
                   required
+                  autoComplete="family-name"
                   value={form.lastName}
                   onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Telephone Number *</label>
-                <input
-                  type="tel"
-                  required
-                  value={form.telephone}
-                  onChange={(e) => setForm({ ...form, telephone: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Date of Birth *</label>
-                <input
-                  type="date"
-                  required
-                  value={form.dateOfBirth}
-                  onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Country of Residence *</label>
+                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Email Address *</label>
                 <input
-                  type="text"
+                  type="email"
                   required
-                  value={form.countryOfResidence}
-                  onChange={(e) => setForm({ ...form, countryOfResidence: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Residential Address *</label>
+                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Username *</label>
                 <input
                   type="text"
                   required
-                  value={form.residentialAddress}
-                  onChange={(e) => setForm({ ...form, residentialAddress: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">City *</label>
-                <input
-                  type="text"
-                  required
-                  value={form.city}
-                  onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">State or Region *</label>
-                <input
-                  type="text"
-                  required
-                  value={form.stateRegion}
-                  onChange={(e) => setForm({ ...form, stateRegion: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">Postal Code *</label>
-                <input
-                  type="text"
-                  required
-                  value={form.postalCode}
-                  onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  minLength={3}
+                  maxLength={40}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="username"
+                  placeholder="e.g. john_smith"
+                  value={form.username}
+                  onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
             </div>
@@ -279,9 +219,10 @@ export function RegisterPage() {
                   type="password"
                   required
                   minLength={6}
+                  autoComplete="new-password"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
               <div>
@@ -290,16 +231,138 @@ export function RegisterPage() {
                   type="password"
                   required
                   minLength={6}
+                  autoComplete="new-password"
                   value={form.passwordConfirmation}
                   onChange={(e) => setForm({ ...form, passwordConfirmation: e.target.value })}
-                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8]"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
                 />
               </div>
+            </div>
+
+            {/* Optional Additional Profile Details */}
+            <div className="border-t border-[#E5E8EE] pt-4">
+              <button
+                type="button"
+                onClick={() => setShowOptional((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-3 py-2 text-left text-xs font-semibold text-[#0B172A] hover:text-[#997837] transition-colors cursor-pointer"
+              >
+                <span>
+                  Additional Profile Details{' '}
+                  <span className="font-normal text-[#4A5260]">(Optional — can be added later)</span>
+                </span>
+                {showOptional ? (
+                  <ChevronUp className="w-4 h-4 text-[#4A5260] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[#4A5260] shrink-0" />
+                )}
+              </button>
+
+              {showOptional && (
+                <div className="mt-4 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Middle Name <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.middleName}
+                        onChange={(e) => setForm({ ...form, middleName: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Telephone <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="tel"
+                        value={form.telephone}
+                        onChange={(e) => setForm({ ...form, telephone: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Date of Birth <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="date"
+                        value={form.dateOfBirth}
+                        onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Country of Residence <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.countryOfResidence}
+                        onChange={(e) => setForm({ ...form, countryOfResidence: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Residential Address <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.residentialAddress}
+                        onChange={(e) => setForm({ ...form, residentialAddress: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        City <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.city}
+                        onChange={(e) => setForm({ ...form, city: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        State or Region <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.stateRegion}
+                        onChange={(e) => setForm({ ...form, stateRegion: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                        Postal Code <span className="font-normal text-[#8E99AA]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={form.postalCode}
+                        onChange={(e) => setForm({ ...form, postalCode: e.target.value })}
+                        className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <label className="flex items-start gap-3 text-xs text-[#4A5260] pt-2">
               <input
                 type="checkbox"
+                required
                 checked={form.acceptTerms}
                 onChange={(e) => setForm({ ...form, acceptTerms: e.target.checked })}
                 className="mt-0.5"
@@ -324,9 +387,9 @@ export function RegisterPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] disabled:opacity-60"
+              className="w-full py-3.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] disabled:opacity-60 cursor-pointer"
             >
-              {submitting ? 'Creating Investor Account...' : 'Complete Investor Registration'}
+              {submitting ? 'Creating Account...' : 'Sign Up'}
             </button>
           </form>
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { Router } from 'express';
 import { z } from 'zod';
 import QRCode from 'qrcode';
-import { getDb } from '../db/connection.ts';
+import { getDb, isMysqlClient } from '../db/connection.ts';
 import { generateReference, hashPassword, verifyPassword } from '../lib/crypto.ts';
 import { writeAuditLog } from '../lib/audit.ts';
 import { createNotification, notifyAllAdmins } from '../lib/notifications.ts';
@@ -1277,7 +1277,10 @@ investorRouter.get('/account', async (req, res, next) => {
   try {
     const db = getDb();
     const userId = req.authUser!.id;
-    const user = await db('users').where({ id: userId }).select('id', 'email', 'account_status', 'last_login_at', 'created_at').first();
+    const user = await db('users')
+      .where({ id: userId })
+      .select('id', 'email', 'username', 'account_status', 'last_login_at', 'created_at')
+      .first();
     const profile = await db('investor_profiles').where({ user_id: userId }).first();
     const changeRequests = await db('profile_change_requests')
       .where({ user_id: userId })
@@ -1470,13 +1473,18 @@ investorRouter.put('/profile', async (req, res, next) => {
       firstName: z.string().trim().min(1, 'First name is required.').max(100),
       middleName: z.string().trim().max(100).optional().default(''),
       lastName: z.string().trim().min(1, 'Last name is required.').max(100),
-      telephone: z.string().trim().min(4, 'Telephone number is required.').max(40),
-      dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.'),
-      countryOfResidence: z.string().trim().min(2, 'Country of residence is required.').max(100),
-      residentialAddress: z.string().trim().min(2, 'Residential address is required.').max(255),
-      city: z.string().trim().min(1, 'City is required.').max(100),
-      stateRegion: z.string().trim().min(1, 'State or region is required.').max(100),
-      postalCode: z.string().trim().min(1, 'Postal code is required.').max(40),
+      telephone: z.string().trim().max(40).optional().default(''),
+      dateOfBirth: z
+        .string()
+        .trim()
+        .optional()
+        .default('')
+        .refine((val) => !val || /^\d{4}-\d{2}-\d{2}$/.test(val), 'Date of birth must be YYYY-MM-DD.'),
+      countryOfResidence: z.string().trim().max(100).optional().default(''),
+      residentialAddress: z.string().trim().max(255).optional().default(''),
+      city: z.string().trim().max(100).optional().default(''),
+      stateRegion: z.string().trim().max(100).optional().default(''),
+      postalCode: z.string().trim().max(40).optional().default(''),
     });
 
     const parsed = schema.safeParse(req.body);
@@ -1485,23 +1493,26 @@ investorRouter.put('/profile', async (req, res, next) => {
       return;
     }
 
-    const dob = new Date(parsed.data.dateOfBirth);
-    if (Number.isNaN(dob.getTime())) {
-      res.status(400).json({ error: 'Invalid date of birth.' });
-      return;
+    if (parsed.data.dateOfBirth) {
+      const dob = new Date(parsed.data.dateOfBirth);
+      if (Number.isNaN(dob.getTime())) {
+        res.status(400).json({ error: 'Invalid date of birth.' });
+        return;
+      }
     }
 
+    const emptyOptional = isMysqlClient() ? null : '';
     await db('investor_profiles').where({ user_id: userId }).update({
       first_name: parsed.data.firstName,
       middle_name: parsed.data.middleName || null,
       last_name: parsed.data.lastName,
-      telephone: parsed.data.telephone,
-      date_of_birth: parsed.data.dateOfBirth,
-      country_of_residence: parsed.data.countryOfResidence,
-      residential_address: parsed.data.residentialAddress,
-      city: parsed.data.city,
-      state_region: parsed.data.stateRegion,
-      postal_code: parsed.data.postalCode,
+      telephone: parsed.data.telephone || emptyOptional,
+      date_of_birth: parsed.data.dateOfBirth || emptyOptional,
+      country_of_residence: parsed.data.countryOfResidence || emptyOptional,
+      residential_address: parsed.data.residentialAddress || emptyOptional,
+      city: parsed.data.city || emptyOptional,
+      state_region: parsed.data.stateRegion || emptyOptional,
+      postal_code: parsed.data.postalCode || emptyOptional,
       updated_at: new Date(),
     });
 

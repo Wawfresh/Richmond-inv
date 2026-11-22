@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { CorporateLayout } from '../../components/Layout';
-import { PortalUtilityDock } from '../../components/PortalUtilityDock';
+import { TelegramSupportFloat } from '../../components/PortalUtilityDock';
 import { apiRequest } from '../../lib/api';
 import { formatCurrency, formatDate, formatPlanDuration, formatRoi } from '../../lib/format';
 import type { Announcement, FaqEntry, ShareOffering } from '../../types';
@@ -507,7 +507,7 @@ export function HomePage() {
           </div>
         </div>
       </section>
-      <PortalUtilityDock />
+      <TelegramSupportFloat />
     </CorporateLayout>
   );
 }

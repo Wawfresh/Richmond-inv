@@ -5,13 +5,13 @@ export interface InvestorProfile {
   first_name: string;
   middle_name: string | null;
   last_name: string;
-  telephone: string;
-  date_of_birth: string;
-  country_of_residence: string;
-  residential_address: string;
-  city: string;
-  state_region: string;
-  postal_code: string;
+  telephone: string | null;
+  date_of_birth: string | null;
+  country_of_residence: string | null;
+  residential_address: string | null;
+  city: string | null;
+  state_region: string | null;
+  postal_code: string | null;
   kyc_status: 'not_submitted' | 'submitted' | 'under_review' | 'additional_info_required' | 'approved' | 'rejected';
   terms_accepted_at: string;
   privacy_accepted_at: string;
@@ -20,6 +20,7 @@ export interface InvestorProfile {
 export interface AuthUser {
   id: number;
   email: string;
+  username?: string | null;
   accountType: 'investor' | 'admin';
   accountStatus: string;
   roleSlug: string;

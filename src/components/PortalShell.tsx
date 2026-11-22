@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
+import { HeaderLanguageSelector } from './HeaderLanguageSelector';
+import { TelegramSupportFloat } from './PortalUtilityDock';
 
 export interface NavItem {
   to: string;
@@ -297,10 +299,11 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <HeaderLanguageSelector />
             {variant === 'investor' && (
               <Link
                 to="/portal/offerings"
-                className="px-4 py-2 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap"
+                className="px-4 h-10 inline-flex items-center text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap"
               >
                 Browse Offerings
               </Link>
@@ -351,8 +354,9 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-8 max-w-[1360px] w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 sm:p-8 pb-20 max-w-[1360px] w-full mx-auto">{children}</main>
       </div>
+      {variant === 'investor' && <TelegramSupportFloat sidebarOffset />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import { getDb } from '../db/connection.ts';
+import { getDb, isMysqlClient } from '../db/connection.ts';
 import {
   generateAccountNumber,
   generateOpaqueToken,
@@ -54,16 +54,27 @@ const registerSchema = z
     middleName: z.string().trim().max(100).optional().default(''),
     lastName: z.string().trim().min(1, 'Last name is required.').max(100),
     email: z.string().trim().email('Valid email address is required.').max(191),
-    telephone: z.string().trim().min(6, 'Telephone number is required.').max(40),
-    dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.'),
-    countryOfResidence: z.string().trim().min(2, 'Country of residence is required.').max(100),
-    residentialAddress: z.string().trim().min(4, 'Residential address is required.').max(255),
-    city: z.string().trim().min(1, 'City is required.').max(100),
-    stateRegion: z.string().trim().min(1, 'State or region is required.').max(100),
-    postalCode: z.string().trim().min(2, 'Postal code is required.').max(40),
+    username: z
+      .string()
+      .trim()
+      .min(3, 'Username must be at least 3 characters.')
+      .max(40, 'Username must be 40 characters or fewer.')
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Username may only contain letters, numbers, dots, underscores, or hyphens.'),
+    telephone: z.string().trim().max(40).optional().default(''),
+    dateOfBirth: z
+      .string()
+      .trim()
+      .optional()
+      .default('')
+      .refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Date of birth must be YYYY-MM-DD.'),
+    countryOfResidence: z.string().trim().max(100).optional().default(''),
+    residentialAddress: z.string().trim().max(255).optional().default(''),
+    city: z.string().trim().max(100).optional().default(''),
+    stateRegion: z.string().trim().max(100).optional().default(''),
+    postalCode: z.string().trim().max(40).optional().default(''),
     password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
     passwordConfirmation: z.string().min(6, 'Password confirmation must be at least 6 characters.').max(128),
-    acceptTerms: z.literal(true, { message: 'You must accept the Terms and Conditions and Privacy Policy.' }),
+    acceptTerms: z.boolean().optional().default(true),
   })
   .refine((data) => data.password === data.passwordConfirmation, {
     message: 'Password and confirmation do not match.',
@@ -78,19 +89,29 @@ authRouter.post('/register', async (req, res, next) => {
       return;
     }
 
-    const dob = new Date(parsed.data.dateOfBirth);
-    const minAgeDate = new Date();
-    minAgeDate.setFullYear(minAgeDate.getFullYear() - 18);
-    if (Number.isNaN(dob.getTime()) || dob > minAgeDate) {
-      res.status(400).json({ error: 'Investors must be at least 18 years of age.' });
-      return;
+    if (parsed.data.dateOfBirth) {
+      const dob = new Date(parsed.data.dateOfBirth);
+      const minAgeDate = new Date();
+      minAgeDate.setFullYear(minAgeDate.getFullYear() - 18);
+      if (Number.isNaN(dob.getTime()) || dob > minAgeDate) {
+        res.status(400).json({ error: 'Investors must be at least 18 years of age.' });
+        return;
+      }
     }
 
     const db = getDb();
     const email = parsed.data.email.toLowerCase();
-    const existing = await db('users').where({ email }).first();
-    if (existing) {
+    const username = parsed.data.username.toLowerCase();
+
+    const existingEmail = await db('users').where({ email }).first();
+    if (existingEmail) {
       res.status(409).json({ error: 'An account with this email address already exists.' });
+      return;
+    }
+
+    const existingUsername = await db('users').where({ username }).first();
+    if (existingUsername) {
+      res.status(409).json({ error: 'This username is already taken. Please choose another username.' });
       return;
     }
 
@@ -109,12 +130,14 @@ authRouter.post('/register', async (req, res, next) => {
     }
 
     const now = new Date();
+    const emptyOptional = isMysqlClient() ? null : '';
     let createdUserId = 0;
 
     await db.transaction(async (trx) => {
       const [userId] = await trx('users').insert({
         role_id: investorRole.id,
         email,
+        username,
         password_hash: passwordHash,
         account_type: 'investor',
         account_status: 'active',
@@ -128,13 +151,13 @@ authRouter.post('/register', async (req, res, next) => {
         first_name: parsed.data.firstName,
         middle_name: parsed.data.middleName || null,
         last_name: parsed.data.lastName,
-        telephone: parsed.data.telephone,
-        date_of_birth: parsed.data.dateOfBirth,
-        country_of_residence: parsed.data.countryOfResidence,
-        residential_address: parsed.data.residentialAddress,
-        city: parsed.data.city,
-        state_region: parsed.data.stateRegion,
-        postal_code: parsed.data.postalCode,
+        telephone: parsed.data.telephone || emptyOptional,
+        date_of_birth: parsed.data.dateOfBirth || emptyOptional,
+        country_of_residence: parsed.data.countryOfResidence || emptyOptional,
+        residential_address: parsed.data.residentialAddress || emptyOptional,
+        city: parsed.data.city || emptyOptional,
+        state_region: parsed.data.stateRegion || emptyOptional,
+        postal_code: parsed.data.postalCode || emptyOptional,
         kyc_status: 'not_submitted',
         terms_accepted_at: now,
         privacy_accepted_at: now,
@@ -166,6 +189,7 @@ authRouter.post('/register', async (req, res, next) => {
       emailHeadline: 'Your Investor Account Is Active',
       emailDetails: [
         { label: 'Account Number', value: accountNumber },
+        { label: 'Username', value: username },
         { label: 'Registered Email', value: email },
         { label: 'Account Status', value: 'Active' },
         { label: 'Next Step', value: 'Submit KYC Verification Documents' },
@@ -177,7 +201,7 @@ authRouter.post('/register', async (req, res, next) => {
     await notifyAllAdmins(
       'account_registration',
       'New Investor Registration',
-      `New investor registered: ${parsed.data.firstName} ${parsed.data.lastName} (${accountNumber}).`,
+      `New investor registered: ${parsed.data.firstName} ${parsed.data.lastName} (@${username}, ${accountNumber}).`,
       'user',
       createdUserId
     );
@@ -187,7 +211,7 @@ authRouter.post('/register', async (req, res, next) => {
       action: 'investor.register',
       entityType: 'user',
       entityId: createdUserId,
-      newData: { email, accountNumber },
+      newData: { email, username, accountNumber },
       req,
     });
 
@@ -198,6 +222,7 @@ authRouter.post('/register', async (req, res, next) => {
       user: {
         id: createdUserId,
         email,
+        username,
         accountType: 'investor',
         accountNumber,
         firstName: parsed.data.firstName,
@@ -212,7 +237,7 @@ authRouter.post('/register', async (req, res, next) => {
 });
 
 const loginSchema = z.object({
-  email: z.string().trim().email('Valid email address is required.'),
+  email: z.string().trim().min(1, 'Email address or username is required.').max(191),
   password: z.string().min(1, 'Password is required.'),
 });
 
@@ -224,10 +249,12 @@ async function handleLogin(req: any, res: Response, expectedAccountType?: 'inves
   }
 
   const db = getDb();
-  const email = parsed.data.email.toLowerCase();
+  const identifier = parsed.data.email.toLowerCase();
   const user = await db('users')
     .join('roles', 'users.role_id', 'roles.id')
-    .where('users.email', email)
+    .where((qb) => {
+      qb.where('users.email', identifier).orWhere('users.username', identifier);
+    })
     .select('users.*', 'roles.slug as role_slug', 'roles.name as role_name')
     .first();
 
@@ -335,6 +362,7 @@ async function handleLogin(req: any, res: Response, expectedAccountType?: 'inves
     user: {
       id: user.id,
       email: user.email,
+      username: user.username || null,
       accountType: user.account_type,
       accountStatus: user.account_status,
       roleSlug: user.role_slug,
@@ -492,6 +520,8 @@ authRouter.get('/me', async (req, res, next) => {
       }
     }
 
+    const userRecord = await db('users').where({ id: req.authUser.id }).select('username').first();
+
     res.json({
       authenticated: true,
       csrfToken: req.authUser.csrfToken,
@@ -500,6 +530,7 @@ authRouter.get('/me', async (req, res, next) => {
       user: {
         id: req.authUser.id,
         email: req.authUser.email,
+        username: userRecord?.username || null,
         accountType: req.authUser.accountType,
         accountStatus: req.authUser.accountStatus,
         roleSlug: req.authUser.roleSlug,

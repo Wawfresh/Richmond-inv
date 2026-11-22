@@ -7,6 +7,7 @@ import { migration005CryptoPaymentProcessing } from './migrations/005_crypto_pay
 import { migration006WithdrawalRequests } from './migrations/006_withdrawal_requests.ts';
 import { migration007UpdateHeadquartersAddress } from './migrations/007_update_headquarters_address.ts';
 import { migration008NewsletterCampaigns } from './migrations/008_newsletter_campaigns.ts';
+import { migration009UsernameAndOptionalProfileFields } from './migrations/009_username_and_optional_profile_fields.ts';
 
 const MIGRATIONS: AppMigration[] = [
   migration001InitialSchema,
@@ -17,6 +18,7 @@ const MIGRATIONS: AppMigration[] = [
   migration006WithdrawalRequests,
   migration007UpdateHeadquartersAddress,
   migration008NewsletterCampaigns,
+  migration009UsernameAndOptionalProfileFields,
 ];
 
 export async function runMigrations(): Promise<string[]> {

@@ -103,32 +103,44 @@ export function InvestorAccountPage() {
                     <dd className="font-mono font-semibold text-[#0B172A] mt-0.5">{data?.profile?.account_number}</dd>
                   </div>
                   <div>
+                    <dt className="text-[#4A5260]">Username</dt>
+                    <dd className="font-mono mt-0.5">{data?.user?.username ? `@${data.user.username}` : '—'}</dd>
+                  </div>
+                  <div>
                     <dt className="text-[#4A5260]">Email Address</dt>
                     <dd className="font-mono mt-0.5">{data?.user?.email}</dd>
                   </div>
                   <div>
                     <dt className="text-[#4A5260]">Legal Name</dt>
                     <dd className="mt-0.5">
-                      {data?.profile?.first_name} {data?.profile?.middle_name || ''} {data?.profile?.last_name}
+                      {[data?.profile?.first_name, data?.profile?.middle_name, data?.profile?.last_name]
+                        .filter(Boolean)
+                        .join(' ')}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-[#4A5260]">Telephone</dt>
-                    <dd className="font-mono mt-0.5">{data?.profile?.telephone}</dd>
+                    <dd className="font-mono mt-0.5">{data?.profile?.telephone || '—'}</dd>
                   </div>
                   <div>
                     <dt className="text-[#4A5260]">Date of Birth</dt>
-                    <dd className="font-mono mt-0.5">{data?.profile?.date_of_birth}</dd>
+                    <dd className="font-mono mt-0.5">{data?.profile?.date_of_birth || '—'}</dd>
                   </div>
                   <div>
                     <dt className="text-[#4A5260]">Country of Residence</dt>
-                    <dd className="mt-0.5">{data?.profile?.country_of_residence}</dd>
+                    <dd className="mt-0.5">{data?.profile?.country_of_residence || '—'}</dd>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <dt className="text-[#4A5260]">Residential Address</dt>
                     <dd className="mt-0.5">
-                      {data?.profile?.residential_address}, {data?.profile?.city}, {data?.profile?.state_region}{' '}
-                      {data?.profile?.postal_code}
+                      {[
+                        data?.profile?.residential_address,
+                        data?.profile?.city,
+                        data?.profile?.state_region,
+                        data?.profile?.postal_code,
+                      ]
+                        .filter(Boolean)
+                        .join(', ') || '—'}
                     </dd>
                   </div>
                 </dl>

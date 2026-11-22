@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Lock, Pencil, X } from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
-import { PortalUtilityDock } from '../../components/PortalUtilityDock';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { apiDownload, apiRequest } from '../../lib/api';
@@ -627,7 +626,6 @@ export function InvestorDashboardPage() {
           </div>
         </div>
       )}
-      <PortalUtilityDock />
     </PortalShell>
   );
 }

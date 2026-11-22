@@ -15,11 +15,20 @@ import { investorRouter } from './server/routes/investor.ts';
 import { adminRouter } from './server/routes/admin.ts';
 
 async function bootstrapServer() {
-  await runMigrations();
-  await runBootstrapSeed();
-
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
+
+  // Run migrations and bootstrap seed without blocking initial HTTP port binding.
+  // All database-backed /api/* routes await dbReady before executing.
+  let dbReadyError: Error | null = null;
+  const dbReady = (async () => {
+    await runMigrations();
+    await runBootstrapSeed();
+  })().catch((err) => {
+    dbReadyError = err instanceof Error ? err : new Error(String(err));
+    console.error('Database initialization failed:', err);
+    throw err;
+  });
 
   app.set('trust proxy', 1);
 
@@ -69,6 +78,8 @@ async function bootstrapServer() {
       frameguard: isProd ? { action: 'sameorigin' } : false,
       hsts: isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      crossOriginOpenerPolicy: isProd ? { policy: 'same-origin' } : false,
+      crossOriginResourcePolicy: isProd ? { policy: 'same-origin' } : false,
       crossOriginEmbedderPolicy: false,
     })
   );
@@ -103,7 +114,27 @@ async function bootstrapServer() {
   app.use(express.json({ limit: '16mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
   app.use(cookieParser());
-  app.use(attachSessionUser);
+
+  // Fast health probe responds immediately while migrations finish on cold start
+  app.get('/api/health', (_req, res) => {
+    if (dbReadyError) {
+      res.status(503).json({ ok: false, service: 'RICHMOND-INV', error: 'Database initialization failed.' });
+      return;
+    }
+    res.json({ ok: true, service: 'RICHMOND-INV' });
+  });
+
+  // Ensure DB migrations & bootstrap seed finish before handling any other /api request
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      await dbReady;
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.use('/api', attachSessionUser);
 
   // Prevent browsers and proxies from caching sensitive authenticated API responses
   app.use(['/api/auth', '/api/investor', '/api/admin'], (_req, res, next) => {
@@ -161,10 +192,6 @@ async function bootstrapServer() {
   app.use('/api/public/contact', contactRateLimiter);
   app.use('/api', requireCsrf);
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'RICHMOND-INV' });
-  });
-
   app.use('/api/public', publicRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/investor', investorRouter);
@@ -205,8 +232,29 @@ async function bootstrapServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: { server: httpServer } },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // In Vite 8 middlewareMode with hmr: false / ws: false, @vite/client still attempts
+    // a WebSocket connection to port 24678 and throws an unhandled rejection.
+    // Serve @vite/client with its exports intact (updateStyle/createHotContext/etc.)
+    // while skipping the disabled WebSocket connection.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* WebSocket HMR connection disabled */'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.send(patched);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else if (serveStatic && fs.existsSync(distDir)) {

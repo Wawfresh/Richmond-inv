@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { HeaderLanguageSelector } from './HeaderLanguageSelector';
 
 export function CorporateLayout({ children }: { children: React.ReactNode }) {
   const { user, publicSettings } = useAuth();
@@ -69,10 +70,11 @@ export function CorporateLayout({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <HeaderLanguageSelector />
             <Link
               to={primaryCta.to}
-              className="hidden sm:inline-flex items-center justify-center px-5 py-2.5 text-xs font-semibold tracking-wide bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center justify-center px-5 h-10 text-xs font-semibold tracking-wide bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap shrink-0"
             >
               {primaryCta.label}
             </Link>
@@ -80,7 +82,7 @@ export function CorporateLayout({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => setMobileOpen((prev) => !prev)}
               aria-label="Toggle navigation menu"
-              className="lg:hidden inline-flex items-center justify-center w-11 h-11 border border-[#D6DAE2] text-[#0B172A] bg-white"
+              className="lg:hidden inline-flex items-center justify-center w-10 h-10 border border-[#D6DAE2] text-[#0B172A] bg-white"
             >
               {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
