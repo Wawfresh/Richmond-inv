@@ -955,26 +955,42 @@ adminRouter.get('/kyc', requireAdmin('kyc.review'), async (_req, res, next) => {
     const submissions = await db('kyc_submissions')
       .join('investor_profiles', 'kyc_submissions.user_id', 'investor_profiles.user_id')
       .join('users', 'kyc_submissions.user_id', 'users.id')
+      .leftJoin('users as reviewer', 'kyc_submissions.reviewed_by', 'reviewer.id')
       .orderBy('kyc_submissions.created_at', 'desc')
       .select(
         'kyc_submissions.*',
         'users.email',
+        'users.username',
+        'reviewer.email as reviewer_email',
         'investor_profiles.account_number',
         'investor_profiles.first_name',
+        'investor_profiles.middle_name',
         'investor_profiles.last_name',
+        'investor_profiles.telephone',
+        'investor_profiles.date_of_birth',
+        'investor_profiles.residential_address',
+        'investor_profiles.city',
+        'investor_profiles.state_region',
+        'investor_profiles.postal_code',
         'investor_profiles.country_of_residence',
         'investor_profiles.kyc_status as profile_kyc_status'
       );
 
-    const docs = await db('kyc_documents').select(
-      'id',
-      'kyc_submission_id',
-      'category',
-      'original_filename',
-      'mime_type',
-      'file_size',
-      'created_at'
-    );
+    const [docs, historyRows] = await Promise.all([
+      db('kyc_documents').select(
+        'id',
+        'kyc_submission_id',
+        'category',
+        'original_filename',
+        'mime_type',
+        'file_size',
+        'created_at'
+      ),
+      db('kyc_status_history')
+        .leftJoin('users', 'kyc_status_history.changed_by', 'users.id')
+        .orderBy('kyc_status_history.created_at', 'desc')
+        .select('kyc_status_history.*', 'users.email as actor_email'),
+    ]);
 
     const docsBySub = new Map<number, any[]>();
     for (const d of docs) {
@@ -983,10 +999,18 @@ adminRouter.get('/kyc', requireAdmin('kyc.review'), async (_req, res, next) => {
       docsBySub.set(d.kyc_submission_id, list);
     }
 
+    const historyBySub = new Map<number, any[]>();
+    for (const h of historyRows) {
+      const list = historyBySub.get(h.kyc_submission_id) || [];
+      list.push(h);
+      historyBySub.set(h.kyc_submission_id, list);
+    }
+
     res.json({
       submissions: submissions.map((s: any) => ({
         ...s,
         documents: docsBySub.get(s.id) || [],
+        history: historyBySub.get(s.id) || [],
       })),
     });
   } catch (err) {
@@ -1026,13 +1050,30 @@ adminRouter.post('/kyc/:id/decision', requireAdmin('kyc.review'), async (req, re
   try {
     const schema = z.object({
       status: z.enum(['under_review', 'additional_info_required', 'approved', 'rejected']),
-      comments: z.string().trim().min(2, 'Administrative comments are required.').max(1500),
+      comments: z.string().trim().max(1500).optional().default(''),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid KYC decision.' });
       return;
     }
+
+    const requiresExplicitReason =
+      parsed.data.status === 'rejected' || parsed.data.status === 'additional_info_required';
+    if (requiresExplicitReason && parsed.data.comments.length < 5) {
+      res.status(400).json({
+        error:
+          parsed.data.status === 'rejected'
+            ? 'A clear rejection reason (at least 5 characters) is required when rejecting KYC.'
+            : 'Please specify what additional information is required (at least 5 characters).',
+      });
+      return;
+    }
+    const finalComments =
+      parsed.data.comments ||
+      (parsed.data.status === 'approved'
+        ? 'Identity, address documents, and wallet verification approved by Compliance.'
+        : 'Assigned to Compliance review.');
 
     const db = getDb();
     const sub = await db('kyc_submissions').where({ id: Number(req.params.id) }).first();
@@ -1048,6 +1089,8 @@ adminRouter.post('/kyc/:id/decision', requireAdmin('kyc.review'), async (req, re
       });
       return;
     }
+
+    parsed.data.comments = finalComments;
 
     await db.transaction(async (trx) => {
       await trx('kyc_submissions').where({ id: sub.id }).update({
@@ -1140,7 +1183,7 @@ const offeringSchema = z.object({
   closingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   status: z.enum(['draft', 'published', 'suspended', 'closed']).default('draft'),
   riskDisclosures: z.string().trim().min(10).max(5000),
-  requiresKyc: z.boolean().default(true),
+  requiresKyc: z.boolean().default(false),
 });
 
 function resolvePlanBounds(data: z.infer<typeof offeringSchema>, existing?: any) {
@@ -1921,7 +1964,10 @@ adminRouter.get('/payments/submissions', requireAdmin('payments.manage'), async 
       .join('investment_requests', 'payment_submissions.investment_request_id', 'investment_requests.id')
       .join('share_offerings', 'investment_requests.offering_id', 'share_offerings.id')
       .join('payment_methods', 'payment_submissions.payment_method_id', 'payment_methods.id')
+      .leftJoin('payment_wallets', 'payment_submissions.payment_wallet_id', 'payment_wallets.id')
       .join('investor_profiles', 'payment_submissions.user_id', 'investor_profiles.user_id')
+      .join('users', 'payment_submissions.user_id', 'users.id')
+      .leftJoin('users as verifier', 'payment_submissions.verified_by', 'verifier.id')
       .orderBy('payment_submissions.created_at', 'desc')
       .select(
         'payment_submissions.*',
@@ -1929,11 +1975,18 @@ adminRouter.get('/payments/submissions', requireAdmin('payments.manage'), async 
         'investment_requests.requested_quantity',
         'investment_requests.status as request_status',
         'share_offerings.title as offering_title',
+        'share_offerings.reference_code as offering_reference',
         'payment_methods.name as payment_method_name',
+        'payment_methods.code as payment_method_code',
+        'payment_methods.symbol as payment_symbol',
         'payment_methods.network as payment_network',
+        'payment_wallets.wallet_address as destination_wallet_address',
         'investor_profiles.account_number',
         'investor_profiles.first_name',
-        'investor_profiles.last_name'
+        'investor_profiles.last_name',
+        'users.email as investor_email',
+        'users.username as investor_username',
+        'verifier.email as verifier_email'
       );
 
     res.json({ submissions });
@@ -1974,7 +2027,7 @@ adminRouter.post('/payments/submissions/:id/decision', requireAdmin('payments.ma
   try {
     const schema = z.object({
       decision: z.enum(['additional_evidence_required', 'approved', 'rejected']),
-      verificationNotes: z.string().trim().min(2).max(1500),
+      verificationNotes: z.string().trim().max(1500).optional().default(''),
       allocateSharesNow: z.boolean().optional().default(true),
     });
     const parsed = schema.safeParse(req.body);
@@ -1983,6 +2036,22 @@ adminRouter.post('/payments/submissions/:id/decision', requireAdmin('payments.ma
       return;
     }
 
+    if (
+      (parsed.data.decision === 'rejected' || parsed.data.decision === 'additional_evidence_required') &&
+      parsed.data.verificationNotes.length < 5
+    ) {
+      res.status(400).json({
+        error:
+          parsed.data.decision === 'rejected'
+            ? 'A clear rejection reason (at least 5 characters) is required when rejecting a deposit.'
+            : 'Please specify the additional evidence needed (at least 5 characters).',
+      });
+      return;
+    }
+
+    const finalNotes =
+      parsed.data.verificationNotes || 'Deposit verified and approved by Treasury Administration.';
+
     const db = getDb();
     const payRow = await db('payment_submissions').where({ id: Number(req.params.id) }).first();
     if (!payRow) {
@@ -1990,7 +2059,7 @@ adminRouter.post('/payments/submissions/:id/decision', requireAdmin('payments.ma
       return;
     }
     if (!['submitted', 'verification_pending', 'additional_evidence_required'].includes(payRow.status)) {
-      res.status(400).json({ error: `Payment submission is already finalized (${payRow.status}).` });
+      res.status(409).json({ error: `Payment submission is already finalized (${payRow.status}).` });
       return;
     }
 
@@ -2000,18 +2069,27 @@ adminRouter.post('/payments/submissions/:id/decision', requireAdmin('payments.ma
       return;
     }
 
+    parsed.data.verificationNotes = finalNotes;
     let allocationSummary: any = null;
 
     await db.transaction(async (trx) => {
       const now = new Date();
-      await trx('payment_submissions').where({ id: payRow.id }).update({
-        status: parsed.data.decision,
-        verification_notes: parsed.data.verificationNotes,
-        rejection_reason: parsed.data.decision === 'rejected' ? parsed.data.verificationNotes : null,
-        verified_by: req.authUser!.id,
-        verified_at: now,
-        updated_at: now,
-      });
+      // Atomic conditional state transition to prevent duplicate approvals/credits under concurrency
+      const updatedCount = await trx('payment_submissions')
+        .where({ id: payRow.id })
+        .whereIn('status', ['submitted', 'verification_pending', 'additional_evidence_required'])
+        .update({
+          status: parsed.data.decision,
+          verification_notes: parsed.data.verificationNotes,
+          rejection_reason: parsed.data.decision === 'rejected' ? parsed.data.verificationNotes : null,
+          verified_by: req.authUser!.id,
+          verified_at: now,
+          updated_at: now,
+        });
+
+      if (updatedCount === 0) {
+        throw new Error('Payment submission has already been finalized.');
+      }
 
       if (parsed.data.decision === 'approved') {
         await trx('investment_requests').where({ id: reqRow.id }).update({
@@ -2067,7 +2145,11 @@ adminRouter.post('/payments/submissions/:id/decision', requireAdmin('payments.ma
 
     res.json({ ok: true, allocationSummary });
   } catch (err: any) {
-    if (err?.message?.includes('Over-allocation') || err?.message?.includes('already been allocated')) {
+    if (
+      err?.message?.includes('Over-allocation') ||
+      err?.message?.includes('already been allocated') ||
+      err?.message?.includes('already been finalized')
+    ) {
       res.status(409).json({ error: err.message });
       return;
     }

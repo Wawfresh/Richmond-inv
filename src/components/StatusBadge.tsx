@@ -6,8 +6,11 @@ const TONE_MAP: Record<string, string> = {
   distributed: 'text-[#146348] border-[#146348]/30 bg-[#146348]/5',
   active: 'text-[#146348] border-[#146348]/30 bg-[#146348]/5',
   published: 'text-[#146348] border-[#146348]/30 bg-[#146348]/5',
-  submitted: 'text-[#0B172A] border-[#0B172A]/25 bg-[#0B172A]/5',
+  signature_verified: 'text-[#146348] border-[#146348]/30 bg-[#146348]/5',
+  submitted: 'text-[#8B651D] border-[#B5924C]/40 bg-[#B5924C]/10',
   under_review: 'text-[#0B172A] border-[#0B172A]/25 bg-[#0B172A]/5',
+  pending_review: 'text-[#8B651D] border-[#B5924C]/40 bg-[#B5924C]/10',
+  address_submitted: 'text-[#0B172A] border-[#0B172A]/25 bg-[#0B172A]/5',
   awaiting_payment: 'text-[#8B651D] border-[#B5924C]/40 bg-[#B5924C]/10',
   payment_submitted: 'text-[#8B651D] border-[#B5924C]/40 bg-[#B5924C]/10',
   payment_verification_pending: 'text-[#8B651D] border-[#B5924C]/40 bg-[#B5924C]/10',
@@ -22,14 +25,42 @@ const TONE_MAP: Record<string, string> = {
   closed: 'text-[#4A5260] border-[#D6DAE2] bg-[#F3F4F6]',
   draft: 'text-[#4A5260] border-[#D6DAE2] bg-[#F3F4F6]',
   not_submitted: 'text-[#4A5260] border-[#D6DAE2] bg-[#F3F4F6]',
+  not_linked: 'text-[#4A5260] border-[#D6DAE2] bg-[#F3F4F6]',
 };
 
-export function StatusBadge({ status }: { status: string | null | undefined }) {
+const LABEL_MAP: Record<string, string> = {
+  verification_pending: 'Pending Verification',
+  payment_verification_pending: 'Pending Verification',
+  additional_info_required: 'Additional Information Required',
+  additional_evidence_required: 'Additional Evidence Required',
+  signature_verified: 'Signature Verified',
+  address_submitted: 'Public Address Verified',
+  not_linked: 'No Wallet Linked',
+  not_submitted: 'Not Submitted',
+};
+
+export function StatusBadge({
+  status,
+  label,
+}: {
+  status: string | null | undefined;
+  label?: string;
+}) {
   const key = (status || '').toLowerCase();
   const classes = TONE_MAP[key] || 'text-[#4A5260] border-[#D6DAE2] bg-[#F3F4F6]';
+  const displayLabel = label || LABEL_MAP[key] || humanizeStatus(status);
   return (
     <span className={`inline-flex items-center px-2.5 py-0.5 text-xs font-medium border whitespace-nowrap ${classes}`}>
-      {humanizeStatus(status)}
+      {displayLabel}
     </span>
   );
+}
+
+export function formatKycStatusLabel(status: string | null | undefined): string {
+  const key = (status || 'not_submitted').toLowerCase();
+  if (key === 'submitted' || key === 'under_review') return 'Pending Review';
+  if (key === 'approved') return 'Approved';
+  if (key === 'rejected') return 'Rejected';
+  if (key === 'additional_info_required') return 'Additional Information Required';
+  return 'Not Submitted';
 }

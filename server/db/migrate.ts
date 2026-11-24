@@ -8,6 +8,8 @@ import { migration006WithdrawalRequests } from './migrations/006_withdrawal_requ
 import { migration007UpdateHeadquartersAddress } from './migrations/007_update_headquarters_address.ts';
 import { migration008NewsletterCampaigns } from './migrations/008_newsletter_campaigns.ts';
 import { migration009UsernameAndOptionalProfileFields } from './migrations/009_username_and_optional_profile_fields.ts';
+import { migration010KycWalletVerification } from './migrations/010_kyc_wallet_verification.ts';
+import { migration011OptionalKycDefault } from './migrations/011_optional_kyc_default.ts';
 
 const MIGRATIONS: AppMigration[] = [
   migration001InitialSchema,
@@ -19,6 +21,8 @@ const MIGRATIONS: AppMigration[] = [
   migration007UpdateHeadquartersAddress,
   migration008NewsletterCampaigns,
   migration009UsernameAndOptionalProfileFields,
+  migration010KycWalletVerification,
+  migration011OptionalKycDefault,
 ];
 
 export async function runMigrations(): Promise<string[]> {

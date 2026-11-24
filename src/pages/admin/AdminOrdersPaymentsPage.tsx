@@ -222,13 +222,26 @@ export function AdminOrdersPaymentsPage() {
         });
         setFeedback(`Investment request ${decisionModal.reference} updated.`);
       } else if (decisionModal.kind === 'payment') {
+        const trimmedNotes = decisionNotes.trim();
+        if (
+          (decisionModal.decision === 'rejected' || decisionModal.decision === 'additional_evidence_required') &&
+          trimmedNotes.length < 5
+        ) {
+          setError(
+            decisionModal.decision === 'rejected'
+              ? 'Please enter a clear rejection reason (at least 5 characters) before rejecting this deposit.'
+              : 'Please specify the additional evidence needed (at least 5 characters).'
+          );
+          setSubmittingDecision(false);
+          return;
+        }
         const res = await apiRequest<{ allocationSummary?: { allocationRef: string } }>(
           `/api/admin/payments/submissions/${decisionModal.id}/decision`,
           {
             method: 'POST',
             body: JSON.stringify({
               decision: decisionModal.decision,
-              verificationNotes: decisionNotes || 'Verification update.',
+              verificationNotes: trimmedNotes || 'Deposit verified and approved by Treasury Administration.',
               allocateSharesNow: decisionModal.decision === 'approved',
             }),
           }
@@ -687,12 +700,20 @@ export function AdminOrdersPaymentsPage() {
               filteredPayments.map((p) => {
                 const isAuto = p.processing_mode === 'automatic';
                 return (
-                  <div key={p.id} className="bg-white border border-[#E5E8EE] p-6 space-y-3 text-xs">
+                  <div key={p.id} className="bg-white border border-[#E5E8EE] p-6 space-y-4 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5E8EE] pb-3">
-                      <div>
-                        <span className="font-mono font-semibold text-[#997837]">{p.payment_reference}</span> · Request{' '}
-                        <span className="font-mono">{p.request_reference}</span> · {p.first_name} {p.last_name} (
-                        {p.account_number})
+                      <div className="space-y-0.5">
+                        <div>
+                          <span className="font-mono font-semibold text-[#997837]">{p.payment_reference}</span> · Order{' '}
+                          <span className="font-mono">{p.request_reference}</span>
+                        </div>
+                        <div className="text-sm font-semibold text-[#0B172A]">
+                          {p.first_name} {p.last_name}{' '}
+                          <span className="font-mono text-xs font-normal text-[#4A5260]">
+                            ({p.account_number}
+                            {p.investor_email ? ` · ${p.investor_email}` : ''})
+                          </span>
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -708,43 +729,77 @@ export function AdminOrdersPaymentsPage() {
                         <StatusBadge status={p.status} />
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-[#FCFBF8] border border-[#E5E8EE] p-3.5">
                       <div>
-                        <strong>Network:</strong> {p.payment_method_name} ({p.payment_network})
+                        <strong className="text-[11px] text-[#4A5260] block">Investment Plan</strong>
+                        <span className="font-semibold text-[#0B172A]">{p.offering_title}</span>
                       </div>
                       <div>
-                        <strong>Expected / Submitted:</strong>{' '}
-                        <span className="font-mono tabular-nums">
+                        <strong className="text-[11px] text-[#4A5260] block">Deposit Amount (Expected / Submitted)</strong>
+                        <span className="font-mono tabular-nums font-semibold text-[#0B172A]">
                           {formatCurrency(p.expected_amount, p.currency)} / {formatCurrency(p.submitted_amount, p.currency)}
                         </span>
                       </div>
                       <div>
-                        <strong>Submitted At:</strong> {formatDateTime(p.created_at)}
+                        <strong className="text-[11px] text-[#4A5260] block">Cryptocurrency &amp; Network</strong>
+                        <span className="font-medium text-[#0B172A]">
+                          {p.payment_method_name} ({p.payment_network})
+                        </span>
                       </div>
                       <div>
-                        {p.evidence_filename && (
-                          <a
-                            href={`/api/admin/payments/submissions/${p.id}/evidence`}
-                            className="underline font-semibold text-[#0B172A]"
-                          >
-                            Download Evidence ({p.evidence_filename})
-                          </a>
-                        )}
+                        <strong className="text-[11px] text-[#4A5260] block">Submitted At</strong>
+                        <span className="font-mono text-[#0B172A]">{formatDateTime(p.created_at)}</span>
                       </div>
                     </div>
-                    <div>
-                      <strong>TX Hash:</strong>{' '}
-                      <code className="font-mono bg-[#FCFBF8] border border-[#E5E8EE] px-2 py-0.5 break-all">
-                        {p.transaction_hash}
-                      </code>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      <div>
+                        <strong className="text-[#4A5260] block mb-1">Transaction Hash / Reference</strong>
+                        <code className="block font-mono bg-[#FCFBF8] border border-[#E5E8EE] px-2.5 py-1.5 break-all text-[#0B172A]">
+                          {p.transaction_hash}
+                        </code>
+                      </div>
+                      {p.destination_wallet_address && (
+                        <div>
+                          <strong className="text-[#4A5260] block mb-1">Treasury Deposit Wallet Address</strong>
+                          <code className="block font-mono bg-[#FCFBF8] border border-[#E5E8EE] px-2.5 py-1.5 break-all text-[#4A5260]">
+                            {p.destination_wallet_address}
+                          </code>
+                        </div>
+                      )}
                     </div>
-                    {(p.verification_notes || p.auto_verified_at) && (
+
+                    {p.evidence_filename && (
+                      <div>
+                        <a
+                          href={`/api/admin/payments/submissions/${p.id}/evidence`}
+                          className="underline font-semibold text-[#0B172A]"
+                        >
+                          Download Attached Payment Receipt ({p.evidence_filename})
+                        </a>
+                      </div>
+                    )}
+
+                    {p.investor_notes && (
+                      <div className="bg-[#FCFBF8] border border-[#E5E8EE] px-3 py-2 text-[11px] text-[#4A5260]">
+                        <strong className="text-[#0B172A]">Investor Note:</strong> {p.investor_notes}
+                      </div>
+                    )}
+
+                    {(p.verification_notes || p.rejection_reason || p.verified_at || p.auto_verified_at) && (
                       <div className="bg-[#FCFBF8] border border-[#E5E8EE] px-3 py-2 text-[11px] text-[#4A5260] flex flex-wrap items-center justify-between gap-2">
                         <span>
-                          <strong className="text-[#0B172A]">Settlement Note:</strong> {p.verification_notes || 'Processed'}
+                          <strong className="text-[#0B172A]">
+                            {p.status === 'rejected' ? 'Rejection Reason:' : 'Administrative Note:'}
+                          </strong>{' '}
+                          {p.rejection_reason || p.verification_notes || 'Processed'}
                         </span>
-                        {p.auto_verified_at && (
-                          <span className="font-mono">Auto-Verified: {formatDateTime(p.auto_verified_at)}</span>
+                        {(p.verified_at || p.auto_verified_at) && (
+                          <span className="font-mono">
+                            {p.verifier_email ? `${p.verifier_email} · ` : ''}
+                            {formatDateTime(p.verified_at || p.auto_verified_at)}
+                          </span>
                         )}
                       </div>
                     )}

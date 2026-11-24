@@ -90,7 +90,7 @@ export async function runBootstrapSeed(): Promise<void> {
     { setting_key: 'contact_email', setting_value: 'investor.relations@richmond-inv.com', value_type: 'string', group_name: 'corporate', description: 'Investor relations contact email', is_public: true },
     { setting_key: 'contact_phone', setting_value: '+44 20 7946 0180', value_type: 'string', group_name: 'corporate', description: 'Investor relations telephone', is_public: true },
     { setting_key: 'base_currency', setting_value: 'USD', value_type: 'string', group_name: 'financial', description: 'Platform base settlement currency', is_public: true },
-    { setting_key: 'require_kyc_for_investment', setting_value: 'true', value_type: 'boolean', group_name: 'compliance', description: 'Require approved KYC before submitting investment orders', is_public: true },
+    { setting_key: 'require_kyc_for_investment', setting_value: 'false', value_type: 'boolean', group_name: 'compliance', description: 'Require approved KYC before submitting investment orders', is_public: true },
     { setting_key: 'max_login_attempts', setting_value: '5', value_type: 'number', group_name: 'security', description: 'Failed login threshold before temporary lock', is_public: false },
     { setting_key: 'lockout_minutes', setting_value: '15', value_type: 'number', group_name: 'security', description: 'Temporary lockout duration in minutes', is_public: false },
     { setting_key: 'smtp_host', setting_value: '', value_type: 'string', group_name: 'smtp', description: 'Outbound SMTP host', is_public: false },
@@ -443,7 +443,7 @@ export async function runBootstrapSeed(): Promise<void> {
         closing_date: '2099-12-31',
         status: 'published',
         risk_disclosures: 'Long-horizon capital commitment. Secondary liquidity is restricted. Distributions are not guaranteed and depend on underlying operating cash flows.',
-        requires_kyc: true,
+        requires_kyc: false,
       },
       {
         reference_code: 'RINV-OFF-2026-02',
@@ -470,7 +470,7 @@ export async function runBootstrapSeed(): Promise<void> {
         closing_date: '2099-12-31',
         status: 'published',
         risk_disclosures: 'Subject to interest-rate sensitivity, credit spread movements, and issuer solvency risk. No principal guarantee is provided.',
-        requires_kyc: true,
+        requires_kyc: false,
       },
       {
         reference_code: 'RINV-OFF-2026-03',
@@ -497,7 +497,7 @@ export async function runBootstrapSeed(): Promise<void> {
         closing_date: '2099-12-31',
         status: 'published',
         risk_disclosures: 'Higher equity volatility and illiquidity risk. Capital loss is possible if operating targets are not achieved.',
-        requires_kyc: true,
+        requires_kyc: false,
       },
     ];
 

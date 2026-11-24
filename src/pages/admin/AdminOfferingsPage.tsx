@@ -39,7 +39,7 @@ function getDefaultForm(): PlanFormState {
     totalAuthorizedQuantity: '50000',
     status: 'published',
     riskDisclosures: '',
-    requiresKyc: true,
+    requiresKyc: false,
   };
 }
 

@@ -264,7 +264,25 @@ async function bootstrapServer() {
     });
   }
 
-  const rawPort = process.env.PORT;
+  const argPortIndex = process.argv.findIndex((a) => a === '--port' || a.startsWith('--port='));
+  let cliPort: string | undefined;
+  if (argPortIndex !== -1) {
+    const arg = process.argv[argPortIndex];
+    cliPort = arg.includes('=') ? arg.split('=')[1] : process.argv[argPortIndex + 1];
+  }
+  const argHostIndex = process.argv.findIndex((a) => a === '--host' || a.startsWith('--host='));
+  let cliHost: string | undefined;
+  if (argHostIndex !== -1) {
+    const arg = process.argv[argHostIndex];
+    cliHost = arg.includes('=') ? arg.split('=')[1] : process.argv[argHostIndex + 1];
+  }
+
+  const rawPort =
+    cliPort ||
+    (!isProd && process.env.NGINX_PORT && process.env.PORT === process.env.NGINX_PORT
+      ? process.env.DEFAULT_APP_PORT || '3000'
+      : process.env.PORT);
+  const host = cliHost || '0.0.0.0';
   const numericPort = rawPort ? Number(rawPort) : 3000;
   if (rawPort && Number.isNaN(numericPort)) {
     httpServer.listen(rawPort, () => {
@@ -272,7 +290,7 @@ async function bootstrapServer() {
     });
   } else {
     const port = Number.isNaN(numericPort) ? 3000 : numericPort;
-    httpServer.listen(port, '0.0.0.0', () => {
+    httpServer.listen(port, host, () => {
       console.log(`RICHMOND-INV server running on port ${port} (${isProd ? 'production' : 'development'})`);
     });
   }

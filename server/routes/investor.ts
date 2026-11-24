@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import QRCode from 'qrcode';
 import { getDb, isMysqlClient } from '../db/connection.ts';
-import { generateReference, hashPassword, verifyPassword } from '../lib/crypto.ts';
+import { generateOpaqueToken, generateReference, hashPassword, sha256, verifyPassword } from '../lib/crypto.ts';
 import { writeAuditLog } from '../lib/audit.ts';
 import { createNotification, notifyAllAdmins } from '../lib/notifications.ts';
 import {
@@ -20,6 +20,14 @@ import {
   getCryptoProcessingSettings,
   resolveEffectiveProcessingMode,
 } from '../lib/cryptoPayments.ts';
+import {
+  buildKycWalletChallengeMessage,
+  containsForbiddenSecretMaterial,
+  recoverPersonalSignAddress,
+  resolveWalletProvider,
+  SUPPORTED_WALLET_PROVIDERS,
+  validatePublicWalletAddress,
+} from '../lib/walletVerification.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
 import { generatePortfolioStatementPdf } from '../lib/pdfStatements.ts';
 import { requireInvestor } from '../middleware/auth.ts';
@@ -124,6 +132,8 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       withdrawals,
       payoutMethods,
       withdrawalSummary,
+      recentDeposits,
+      latestKycSubmission,
     ] = await Promise.all([
       db('users').where({ id: userId }).select('id', 'email', 'account_status', 'last_login_at', 'created_at').first(),
       db('investor_profiles').where({ user_id: userId }).first(),
@@ -161,6 +171,32 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       db('withdrawal_requests').where({ user_id: userId }).orderBy('created_at', 'desc').limit(20),
       db('payment_methods').where({ is_enabled: true }).orderBy('sort_order', 'asc').orderBy('id', 'asc'),
       computeInvestorWithdrawableSummary(db, userId),
+      db('payment_submissions')
+        .join('investment_requests', 'payment_submissions.investment_request_id', 'investment_requests.id')
+        .join('share_offerings', 'investment_requests.offering_id', 'share_offerings.id')
+        .join('payment_methods', 'payment_submissions.payment_method_id', 'payment_methods.id')
+        .where('payment_submissions.user_id', userId)
+        .orderBy('payment_submissions.created_at', 'desc')
+        .limit(10)
+        .select(
+          'payment_submissions.id',
+          'payment_submissions.payment_reference',
+          'payment_submissions.submitted_amount',
+          'payment_submissions.expected_amount',
+          'payment_submissions.currency',
+          'payment_submissions.transaction_hash',
+          'payment_submissions.status',
+          'payment_submissions.verification_notes',
+          'payment_submissions.rejection_reason',
+          'payment_submissions.created_at',
+          'investment_requests.request_reference',
+          'investment_requests.status as request_status',
+          'share_offerings.title as offering_title',
+          'payment_methods.name as payment_method_name',
+          'payment_methods.symbol as payment_symbol',
+          'payment_methods.network as payment_network'
+        ),
+      db('kyc_submissions').where({ user_id: userId }).orderBy('created_at', 'desc').first(),
     ]);
 
     const totalShareholdings = portfolios.reduce((sum: number, p: any) => sum + Number(p.total_shares || 0), 0);
@@ -195,6 +231,8 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       },
       portfolios,
       recentRequests: requests.slice(0, 6),
+      recentDeposits,
+      latestKycSubmission: latestKycSubmission || null,
       dividends: dividends.slice(0, 5),
       recentTransactions,
       notifications,
@@ -613,6 +651,242 @@ investorRouter.get('/payment-methods', async (_req, res, next) => {
   }
 });
 
+const depositUploadMiddleware = (req: any, res: any, next: any) => {
+  if (req.is('multipart/form-data')) {
+    return paymentUploader.single('evidence')(req, res, next);
+  }
+  return next();
+};
+
+/**
+ * Unified Invest & Deposit endpoint ("I Have Made The Payment").
+ * Atomically creates an investment_request + payment_submission in `verification_pending` status.
+ * NEVER auto-credits balances or auto-allocates shares — requires explicit admin verification.
+ */
+investorRouter.post('/deposits', depositUploadMiddleware, async (req, res, next) => {
+  const cleanupEvidence = () => {
+    if (req.file?.path) {
+      try {
+        fs.unlinkSync(req.file.path);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  };
+
+  try {
+    let verifiedEvidenceMime: string | null = null;
+    if (req.file) {
+      try {
+        const verified = verifyDiskFileMagicBytes(req.file);
+        verifiedEvidenceMime = verified.mime;
+      } catch (fileErr: any) {
+        cleanupEvidence();
+        res.status(400).json({ error: fileErr?.message || 'Unsupported payment evidence file content.' });
+        return;
+      }
+    }
+
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const offeringId = Number(req.body?.offeringId);
+    const amount = Number(req.body?.amount);
+    const paymentMethodId = Number(req.body?.paymentMethodId);
+    const transactionHashInput = String(req.body?.transactionHash || '').trim();
+    const senderWalletAddress = String(req.body?.senderWalletAddress || '').trim();
+    const investorNotes = String(req.body?.investorNotes || '').trim().slice(0, 1000);
+    const idempotencyKey = String(req.body?.idempotencyKey || '').trim().slice(0, 128);
+
+    if (!Number.isInteger(offeringId) || offeringId <= 0) {
+      cleanupEvidence();
+      res.status(400).json({ error: 'Please select a valid investment plan.' });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      cleanupEvidence();
+      res.status(400).json({ error: 'Please enter a valid deposit amount in USD.' });
+      return;
+    }
+    if (!Number.isInteger(paymentMethodId) || paymentMethodId <= 0) {
+      cleanupEvidence();
+      res.status(400).json({ error: 'Please select an active cryptocurrency payment method.' });
+      return;
+    }
+    if (transactionHashInput.length > 191) {
+      cleanupEvidence();
+      res.status(400).json({ error: 'Transaction hash / reference cannot exceed 191 characters.' });
+      return;
+    }
+    if (containsForbiddenSecretMaterial(transactionHashInput) || containsForbiddenSecretMaterial(senderWalletAddress)) {
+      cleanupEvidence();
+      res.status(400).json({
+        error: 'Security protection: never enter recovery phrases, private keys, or wallet passwords.',
+      });
+      return;
+    }
+
+    if (idempotencyKey.length >= 8) {
+      const existingReq = await db('investment_requests')
+        .where({ user_id: userId, idempotency_key: idempotencyKey })
+        .first();
+      if (existingReq) {
+        cleanupEvidence();
+        const existingPay = await db('payment_submissions')
+          .where({ investment_request_id: existingReq.id, user_id: userId })
+          .orderBy('id', 'desc')
+          .first();
+        res.status(200).json({
+          ok: true,
+          deduplicated: true,
+          requestReference: existingReq.request_reference,
+          paymentReference: existingPay?.payment_reference || null,
+          status: existingPay?.status || 'verification_pending',
+          request: existingReq,
+          payment: existingPay || null,
+        });
+        return;
+      }
+    }
+
+    const elig = await evaluateEligibility(userId, offeringId, { amount });
+    if (!elig.found || !elig.offering) {
+      cleanupEvidence();
+      res.status(404).json({ error: 'Selected investment plan was not found.' });
+      return;
+    }
+    if (!elig.eligible) {
+      cleanupEvidence();
+      res.status(400).json({ error: elig.summary });
+      return;
+    }
+
+    const method = await db('payment_methods').where({ id: paymentMethodId, is_enabled: true }).first();
+    const wallet = await db('payment_wallets')
+      .where({ payment_method_id: paymentMethodId, is_active: true })
+      .orderBy('id', 'desc')
+      .first();
+    if (!method || !wallet) {
+      cleanupEvidence();
+      res.status(400).json({ error: 'Selected payment method is not currently active.' });
+      return;
+    }
+
+    const requestReference = generateReference('RINV-REQ');
+    const paymentReference = generateReference('RINV-PAY');
+    const storedTxRef = transactionHashInput || paymentReference;
+    const unitPrice = Number(elig.offering.share_price);
+    const totalAmount = elig.effectiveAmount;
+    const requestedQuantity = elig.effectiveQuantity;
+
+    let createdRequestId = 0;
+    let createdPaymentId = 0;
+
+    await db.transaction(async (trx) => {
+      const [reqId] = await trx('investment_requests').insert({
+        request_reference: requestReference,
+        user_id: userId,
+        offering_id: elig.offering.id,
+        requested_quantity: requestedQuantity,
+        unit_price: unitPrice,
+        total_amount: totalAmount,
+        currency: elig.offering.currency || 'USD',
+        status: 'payment_verification_pending',
+        eligibility_passed: true,
+        terms_confirmed: true,
+        investor_notes: investorNotes || null,
+        idempotency_key: idempotencyKey.length >= 8 ? idempotencyKey : null,
+      });
+      createdRequestId = reqId;
+
+      await trx('investment_eligibility_records').insert({
+        investment_request_id: reqId,
+        user_id: userId,
+        offering_id: elig.offering.id,
+        kyc_verified: elig.kycVerified,
+        account_active: elig.accountActive,
+        quantity_within_limits: elig.quantityWithinLimits,
+        shares_available: elig.sharesAvailable,
+        eligible: true,
+        evaluation_summary: elig.summary,
+      });
+
+      const [payId] = await trx('payment_submissions').insert({
+        payment_reference: paymentReference,
+        investment_request_id: reqId,
+        user_id: userId,
+        payment_method_id: method.id,
+        payment_wallet_id: wallet.id,
+        expected_amount: totalAmount,
+        currency: elig.offering.currency || 'USD',
+        submitted_amount: totalAmount,
+        transaction_hash: storedTxRef,
+        sender_wallet_address: senderWalletAddress || null,
+        evidence_filename: req.file?.originalname || null,
+        evidence_storage_path: req.file?.path || null,
+        evidence_mime_type: verifiedEvidenceMime || req.file?.mimetype || null,
+        status: 'verification_pending',
+        processing_mode: 'manual',
+        verification_channel: 'manual_treasury_review',
+        verification_notes: 'Deposit submitted via Invest & Deposit form. Awaiting administrative verification.',
+        investor_notes: investorNotes || null,
+      });
+      createdPaymentId = payId;
+    });
+
+    const [createdRequest, createdPayment] = await Promise.all([
+      db('investment_requests').where({ id: createdRequestId }).first(),
+      db('payment_submissions').where({ id: createdPaymentId }).first(),
+    ]);
+
+    await createNotification({
+      userId,
+      category: 'payment_submission',
+      title: `Deposit Pending Verification (${paymentReference})`,
+      message: `Your deposit of ${elig.offering.currency || 'USD'} ${totalAmount.toLocaleString()} for ${elig.offering.title} via ${method.name} (${method.network}) has been logged and is pending treasury verification.`,
+      relatedEntityType: 'payment_submission',
+      relatedEntityId: createdPaymentId,
+    });
+
+    await notifyAllAdmins(
+      'payment_submission',
+      `New Deposit Pending Verification (${paymentReference})`,
+      `Investor submitted ${elig.offering.currency || 'USD'} ${totalAmount.toLocaleString()} for ${elig.offering.title} via ${method.name} (${method.network}). Administrative approval required.`,
+      'payment_submission',
+      createdPaymentId
+    );
+
+    await writeAuditLog({
+      actorUserId: userId,
+      action: 'deposit.submitted_pending_verification',
+      entityType: 'payment_submission',
+      entityId: createdPaymentId,
+      newData: {
+        requestReference,
+        paymentReference,
+        offeringId: elig.offering.id,
+        offeringTitle: elig.offering.title,
+        totalAmount,
+        paymentMethod: method.code,
+        network: method.network,
+        hasUserTxHash: Boolean(transactionHashInput),
+      },
+      req,
+    });
+
+    res.status(201).json({
+      ok: true,
+      requestReference,
+      paymentReference,
+      status: 'verification_pending',
+      request: createdRequest,
+      payment: createdPayment,
+    });
+  } catch (err) {
+    cleanupEvidence();
+    next(err);
+  }
+});
+
 investorRouter.post('/payments', paymentUploader.single('evidence'), async (req, res, next) => {
   const cleanupEvidence = () => {
     if (req.file?.path) {
@@ -862,11 +1136,248 @@ investorRouter.get('/kyc', async (req, res, next) => {
           .orderBy('created_at', 'desc')
       : [];
 
+    const hasPendingSubmission = submissions.some((s: any) => ['submitted', 'under_review'].includes(s.status));
+
     res.json({
       kycStatus: profile?.kyc_status || 'not_submitted',
+      hasPendingSubmission,
+      supportedWalletProviders: SUPPORTED_WALLET_PROVIDERS,
       submissions,
       documents,
       history,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+investorRouter.post('/kyc/wallet-challenge', async (req, res, next) => {
+  try {
+    const rawAddress = String(req.body?.walletAddress || '').trim();
+    if (rawAddress && containsForbiddenSecretMaterial(rawAddress)) {
+      res.status(400).json({
+        error:
+          'Security protection: never enter recovery phrases, private keys, or wallet passwords. Only public wallet addresses are accepted.',
+      });
+      return;
+    }
+    if (rawAddress) {
+      const validated = validatePublicWalletAddress(rawAddress);
+      if (!validated.valid) {
+        res.status(400).json({ error: validated.error });
+        return;
+      }
+    }
+
+    const provider = resolveWalletProvider(String(req.body?.walletProvider || ''));
+    if (!provider) {
+      res.status(400).json({ error: 'Please select a supported wallet provider.' });
+      return;
+    }
+
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const profile = await db('investor_profiles').where({ user_id: userId }).first();
+    const nonce = generateOpaqueToken(16);
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + 15 * 60 * 1000);
+    const message = buildKycWalletChallengeMessage({
+      accountNumber: profile?.account_number || `INV-${userId}`,
+      walletProviderName: provider.name,
+      nonce,
+      issuedAtIso: issuedAt.toISOString(),
+    });
+
+    const [challengeId] = await db('kyc_wallet_challenges').insert({
+      user_id: userId,
+      wallet_provider: provider.id,
+      nonce,
+      message,
+      verification_status: 'pending',
+      expires_at: expiresAt,
+    });
+
+    res.status(201).json({
+      ok: true,
+      challengeId,
+      walletProvider: provider.id,
+      walletProviderName: provider.name,
+      nonce,
+      message,
+      expiresAt: expiresAt.toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+investorRouter.post('/kyc/wallet-verify', async (req, res, next) => {
+  try {
+    const rawProvider = String(req.body?.walletProvider || '');
+    const rawAddress = String(req.body?.walletAddress || '').trim();
+    const rawNetwork = String(req.body?.walletNetwork || '').trim().slice(0, 64);
+    const rawSignature = String(req.body?.signature || '').trim();
+    const challengeId = req.body?.challengeId ? Number(req.body.challengeId) : null;
+
+    if (containsForbiddenSecretMaterial(rawAddress) || containsForbiddenSecretMaterial(rawSignature)) {
+      res.status(400).json({
+        error:
+          'Security protection: never enter recovery phrases, private keys, or wallet passwords. Only public wallet addresses and cryptographic message signatures are accepted.',
+      });
+      return;
+    }
+
+    const provider = resolveWalletProvider(rawProvider);
+    if (!provider) {
+      res.status(400).json({ error: 'Please select a supported wallet provider.' });
+      return;
+    }
+
+    const validatedAddress = validatePublicWalletAddress(rawAddress);
+    if (!validatedAddress.valid) {
+      res.status(400).json({ error: validatedAddress.error });
+      return;
+    }
+
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const now = new Date();
+    const resolvedNetwork = rawNetwork || validatedAddress.detectedNetwork;
+
+    if (rawSignature) {
+      if (!challengeId || !Number.isInteger(challengeId) || challengeId <= 0) {
+        res.status(400).json({ error: 'A valid verification challenge is required for signature verification.' });
+        return;
+      }
+      const challenge = await db('kyc_wallet_challenges')
+        .where({ id: challengeId, user_id: userId })
+        .first();
+      if (!challenge) {
+        res.status(404).json({ error: 'Wallet verification challenge not found.' });
+        return;
+      }
+      if (new Date(challenge.expires_at).getTime() < Date.now()) {
+        res.status(400).json({ error: 'Wallet verification challenge has expired. Please start verification again.' });
+        return;
+      }
+      if (!validatedAddress.isEvm) {
+        res.status(400).json({ error: 'Cryptographic EIP-191 signature verification requires an EVM public address (0x...).' });
+        return;
+      }
+
+      const recovered = recoverPersonalSignAddress(challenge.message, rawSignature);
+      if (!recovered || recovered.toLowerCase() !== validatedAddress.normalizedAddress.toLowerCase()) {
+        res.status(400).json({
+          error: 'Cryptographic wallet signature did not match the connected wallet address. Please retry signing.',
+        });
+        return;
+      }
+
+      const signatureFingerprint = sha256(`${challenge.nonce}:${rawSignature.toLowerCase()}`);
+      await db('kyc_wallet_challenges')
+        .where({ id: challenge.id })
+        .update({
+          wallet_provider: provider.id,
+          wallet_address: validatedAddress.normalizedAddress,
+          wallet_network: resolvedNetwork,
+          verification_status: 'signature_verified',
+          signature_hash: signatureFingerprint,
+          verified_at: now,
+        });
+
+      await writeAuditLog({
+        actorUserId: userId,
+        action: 'kyc.wallet_signature_verified',
+        entityType: 'kyc_wallet_challenge',
+        entityId: challenge.id,
+        newData: {
+          walletProvider: provider.id,
+          walletAddress: validatedAddress.normalizedAddress,
+          walletNetwork: resolvedNetwork,
+        },
+        req,
+      });
+
+      res.json({
+        ok: true,
+        challengeId: challenge.id,
+        walletProvider: provider.id,
+        walletProviderName: provider.name,
+        walletAddress: validatedAddress.normalizedAddress,
+        walletNetwork: resolvedNetwork,
+        verificationStatus: 'signature_verified',
+        verifiedAt: now.toISOString(),
+      });
+      return;
+    }
+
+    // Hardware / mobile wallet public-address-only verification (no browser extension signature)
+    let savedChallengeId = challengeId;
+    if (challengeId && Number.isInteger(challengeId) && challengeId > 0) {
+      const existingChallenge = await db('kyc_wallet_challenges')
+        .where({ id: challengeId, user_id: userId })
+        .first();
+      if (existingChallenge) {
+        await db('kyc_wallet_challenges')
+          .where({ id: existingChallenge.id })
+          .update({
+            wallet_provider: provider.id,
+            wallet_address: validatedAddress.normalizedAddress,
+            wallet_network: resolvedNetwork,
+            verification_status: 'address_submitted',
+            verified_at: now,
+          });
+        savedChallengeId = existingChallenge.id;
+      } else {
+        savedChallengeId = null;
+      }
+    }
+
+    if (!savedChallengeId) {
+      const nonce = generateOpaqueToken(16);
+      const profile = await db('investor_profiles').where({ user_id: userId }).first();
+      const message = buildKycWalletChallengeMessage({
+        accountNumber: profile?.account_number || `INV-${userId}`,
+        walletProviderName: provider.name,
+        nonce,
+        issuedAtIso: now.toISOString(),
+      });
+      const [newId] = await db('kyc_wallet_challenges').insert({
+        user_id: userId,
+        wallet_provider: provider.id,
+        wallet_address: validatedAddress.normalizedAddress,
+        wallet_network: resolvedNetwork,
+        nonce,
+        message,
+        verification_status: 'address_submitted',
+        expires_at: new Date(now.getTime() + 60 * 60 * 1000),
+        verified_at: now,
+      });
+      savedChallengeId = newId;
+    }
+
+    await writeAuditLog({
+      actorUserId: userId,
+      action: 'kyc.wallet_address_linked',
+      entityType: 'kyc_wallet_challenge',
+      entityId: savedChallengeId,
+      newData: {
+        walletProvider: provider.id,
+        walletAddress: validatedAddress.normalizedAddress,
+        walletNetwork: resolvedNetwork,
+      },
+      req,
+    });
+
+    res.json({
+      ok: true,
+      challengeId: savedChallengeId,
+      walletProvider: provider.id,
+      walletProviderName: provider.name,
+      walletAddress: validatedAddress.normalizedAddress,
+      walletNetwork: resolvedNetwork,
+      verificationStatus: 'address_submitted',
+      verifiedAt: now.toISOString(),
     });
   } catch (err) {
     next(err);
@@ -933,6 +1444,18 @@ investorRouter.post('/kyc', kycUploadMiddleware, async (req, res, next) => {
       return;
     }
 
+    const activePendingSubmission = await db('kyc_submissions')
+      .where({ user_id: userId })
+      .whereIn('status', ['submitted', 'under_review'])
+      .first();
+    if (activePendingSubmission) {
+      cleanupUploadedFiles();
+      res.status(409).json({
+        error: `KYC package ${activePendingSubmission.submission_reference} is already pending compliance review. Duplicate submissions are disabled until review is completed.`,
+      });
+      return;
+    }
+
     const schema = z.object({
       documentType: z.enum(['passport', 'national_id', 'drivers_licence']),
       documentNumber: z.string().trim().min(3, 'Document number must be at least 3 characters.').max(100),
@@ -940,6 +1463,10 @@ investorRouter.post('/kyc', kycUploadMiddleware, async (req, res, next) => {
       expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Valid expiry date (YYYY-MM-DD) is required.'),
       addressProofType: z.string().trim().min(2, 'Address proof type is required.').max(80),
       investorNotes: z.string().trim().max(1000).optional().default(''),
+      walletProvider: z.string().trim().max(80).optional().default(''),
+      walletAddress: z.string().trim().max(191).optional().default(''),
+      walletNetwork: z.string().trim().max(64).optional().default(''),
+      walletChallengeId: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]).optional(),
     });
 
     const parsed = schema.safeParse(req.body);
@@ -947,6 +1474,64 @@ investorRouter.post('/kyc', kycUploadMiddleware, async (req, res, next) => {
       cleanupUploadedFiles();
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid KYC metadata.' });
       return;
+    }
+
+    if (
+      containsForbiddenSecretMaterial(parsed.data.walletAddress) ||
+      containsForbiddenSecretMaterial(parsed.data.investorNotes) ||
+      containsForbiddenSecretMaterial(parsed.data.documentNumber)
+    ) {
+      cleanupUploadedFiles();
+      res.status(400).json({
+        error:
+          'Security protection: never enter recovery phrases, private keys, or wallet passwords in any KYC field.',
+      });
+      return;
+    }
+
+    // Resolve server-verified wallet linkage if supplied
+    let walletProviderValue: string | null = null;
+    let walletAddressValue: string | null = null;
+    let walletNetworkValue: string | null = null;
+    let walletVerificationStatus: string = 'not_linked';
+    let walletSignatureHash: string | null = null;
+    let walletVerifiedAt: Date | null = null;
+
+    const challengeIdNum = parsed.data.walletChallengeId ? Number(parsed.data.walletChallengeId) : null;
+    if (challengeIdNum) {
+      const challenge = await db('kyc_wallet_challenges')
+        .where({ id: challengeIdNum, user_id: userId })
+        .whereIn('verification_status', ['signature_verified', 'address_submitted'])
+        .first();
+      if (!challenge) {
+        cleanupUploadedFiles();
+        res.status(400).json({ error: 'Selected wallet verification record could not be validated. Please re-verify your wallet.' });
+        return;
+      }
+      walletProviderValue = challenge.wallet_provider;
+      walletAddressValue = challenge.wallet_address;
+      walletNetworkValue = challenge.wallet_network;
+      walletVerificationStatus = challenge.verification_status;
+      walletSignatureHash = challenge.signature_hash || null;
+      walletVerifiedAt = challenge.verified_at ? new Date(challenge.verified_at) : new Date();
+    } else if (parsed.data.walletProvider || parsed.data.walletAddress) {
+      const provider = resolveWalletProvider(parsed.data.walletProvider);
+      if (!provider) {
+        cleanupUploadedFiles();
+        res.status(400).json({ error: 'Please select a supported wallet provider.' });
+        return;
+      }
+      const validatedAddress = validatePublicWalletAddress(parsed.data.walletAddress);
+      if (!validatedAddress.valid) {
+        cleanupUploadedFiles();
+        res.status(400).json({ error: validatedAddress.error });
+        return;
+      }
+      walletProviderValue = provider.id;
+      walletAddressValue = validatedAddress.normalizedAddress;
+      walletNetworkValue = parsed.data.walletNetwork || validatedAddress.detectedNetwork;
+      walletVerificationStatus = 'address_submitted';
+      walletVerifiedAt = new Date();
     }
 
     // Support JSON base64 uploads (avoids mobile Safari FormData / shared-hosting multipart drops)
@@ -990,84 +1575,103 @@ investorRouter.post('/kyc', kycUploadMiddleware, async (req, res, next) => {
     const submissionRef = generateReference('RINV-KYC');
     let submissionId = 0;
 
-      await db.transaction(async (trx) => {
-        const [subId] = await trx('kyc_submissions').insert({
-          user_id: userId,
-          submission_reference: submissionRef,
-          document_type: parsed.data.documentType,
-          document_number: parsed.data.documentNumber,
-          issuing_country: parsed.data.issuingCountry,
-          expiry_date: parsed.data.expiryDate,
-          address_proof_type: parsed.data.addressProofType,
-          status: 'submitted',
-          investor_notes: parsed.data.investorNotes || null,
-        });
-        submissionId = subId;
+    await db.transaction(async (trx) => {
+      const [subId] = await trx('kyc_submissions').insert({
+        user_id: userId,
+        submission_reference: submissionRef,
+        document_type: parsed.data.documentType,
+        document_number: parsed.data.documentNumber,
+        issuing_country: parsed.data.issuingCountry,
+        expiry_date: parsed.data.expiryDate,
+        address_proof_type: parsed.data.addressProofType,
+        status: 'submitted',
+        investor_notes: parsed.data.investorNotes || null,
+        wallet_provider: walletProviderValue,
+        wallet_address: walletAddressValue,
+        wallet_network: walletNetworkValue,
+        wallet_verification_status: walletVerificationStatus,
+        wallet_signature_hash: walletSignatureHash,
+        wallet_verified_at: walletVerifiedAt,
+      });
+      submissionId = subId;
 
-        const docRows = [
-          { file: idDoc, category: 'identity' },
-          { file: addrDoc, category: 'proof_of_address' },
-          ...(supDoc ? [{ file: supDoc, category: 'supporting' }] : []),
-        ];
+      const docRows = [
+        { file: idDoc, category: 'identity' },
+        { file: addrDoc, category: 'proof_of_address' },
+        ...(supDoc ? [{ file: supDoc, category: 'supporting' }] : []),
+      ];
 
-        for (const item of docRows) {
-          await trx('kyc_documents').insert({
-            kyc_submission_id: subId,
-            user_id: userId,
-            category: item.category,
-            original_filename: item.file.originalname,
-            stored_filename: item.file.filename,
-            mime_type: item.file.mimetype,
-            file_size: item.file.size,
-            storage_path: item.file.path,
-          });
-        }
-
-        await trx('kyc_status_history').insert({
+      for (const item of docRows) {
+        await trx('kyc_documents').insert({
           kyc_submission_id: subId,
-          from_status: profile?.kyc_status || 'not_submitted',
-          to_status: 'submitted',
-          changed_by: userId,
-          notes: 'KYC package submitted by investor.',
+          user_id: userId,
+          category: item.category,
+          original_filename: item.file.originalname,
+          stored_filename: item.file.filename,
+          mime_type: item.file.mimetype,
+          file_size: item.file.size,
+          storage_path: item.file.path,
         });
+      }
 
-        await trx('investor_profiles').where({ user_id: userId }).update({
-          kyc_status: 'submitted',
-          updated_at: new Date(),
-        });
+      await trx('kyc_status_history').insert({
+        kyc_submission_id: subId,
+        from_status: profile?.kyc_status || 'not_submitted',
+        to_status: 'submitted',
+        changed_by: userId,
+        notes: walletProviderValue
+          ? `KYC package submitted by investor with linked ${walletProviderValue.replace(/_/g, ' ')} wallet (${walletVerificationStatus.replace(/_/g, ' ')}).`
+          : 'KYC package submitted by investor.',
       });
 
-      await createNotification({
-        userId,
-        category: 'kyc_submission',
-        title: `KYC Verification Submitted (${submissionRef})`,
-        message: 'Your identity and proof-of-address documents have been securely received for compliance review.',
-        relatedEntityType: 'kyc_submission',
-        relatedEntityId: submissionId,
+      await trx('investor_profiles').where({ user_id: userId }).update({
+        kyc_status: 'submitted',
+        updated_at: new Date(),
       });
+    });
 
-      await notifyAllAdmins(
-        'kyc_submission',
-        `New KYC Package (${submissionRef})`,
-        `Investor account ${profile?.account_number || userId} submitted KYC package ${submissionRef} for compliance review.`,
-        'kyc_submission',
-        submissionId
-      );
+    await createNotification({
+      userId,
+      category: 'kyc_submission',
+      title: `KYC Verification Submitted (${submissionRef})`,
+      message: 'Your identity, address documents, and wallet verification details have been securely received for compliance review.',
+      relatedEntityType: 'kyc_submission',
+      relatedEntityId: submissionId,
+    });
 
-      await writeAuditLog({
-        actorUserId: userId,
-        action: 'kyc.submitted',
-        entityType: 'kyc_submission',
-        entityId: submissionId,
-        newData: { submissionRef, documentType: parsed.data.documentType },
-        req,
-      });
+    await notifyAllAdmins(
+      'kyc_submission',
+      `New KYC Package (${submissionRef})`,
+      `Investor account ${profile?.account_number || userId} submitted KYC package ${submissionRef} for compliance review.`,
+      'kyc_submission',
+      submissionId
+    );
 
-      res.status(201).json({ ok: true, submissionReference: submissionRef, status: 'submitted' });
-    } catch (err) {
-      cleanupUploadedFiles();
-      next(err);
-    }
+    await writeAuditLog({
+      actorUserId: userId,
+      action: 'kyc.submitted',
+      entityType: 'kyc_submission',
+      entityId: submissionId,
+      newData: {
+        submissionRef,
+        documentType: parsed.data.documentType,
+        walletProvider: walletProviderValue,
+        walletVerificationStatus,
+      },
+      req,
+    });
+
+    res.status(201).json({
+      ok: true,
+      submissionId,
+      submissionReference: submissionRef,
+      status: 'submitted',
+      walletVerificationStatus,
+    });
+  } catch (err) {
+    cleanupUploadedFiles();
+    next(err);
+  }
 });
 
 investorRouter.get('/kyc/documents/:docId', async (req, res, next) => {
