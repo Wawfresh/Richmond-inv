@@ -10,6 +10,7 @@ import { migration008NewsletterCampaigns } from './migrations/008_newsletter_cam
 import { migration009UsernameAndOptionalProfileFields } from './migrations/009_username_and_optional_profile_fields.ts';
 import { migration010KycWalletVerification } from './migrations/010_kyc_wallet_verification.ts';
 import { migration011OptionalKycDefault } from './migrations/011_optional_kyc_default.ts';
+import { migration012WalletAndAccountFunding } from './migrations/012_wallet_and_account_funding.ts';
 
 const MIGRATIONS: AppMigration[] = [
   migration001InitialSchema,
@@ -23,6 +24,7 @@ const MIGRATIONS: AppMigration[] = [
   migration009UsernameAndOptionalProfileFields,
   migration010KycWalletVerification,
   migration011OptionalKycDefault,
+  migration012WalletAndAccountFunding,
 ];
 
 export async function runMigrations(): Promise<string[]> {

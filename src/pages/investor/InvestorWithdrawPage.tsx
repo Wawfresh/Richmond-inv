@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, Wallet } from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
 import { StatusBadge } from '../../components/StatusBadge';
 import { INVESTOR_NAV } from './InvestorDashboardPage';
@@ -11,14 +12,23 @@ interface WithdrawalSummary {
   portfolioValuation: number | null;
   effectivePortfolioValue: number;
   totalDividendsDistributed: number;
+  cashBalance?: number;
+  availableCashBalance?: number;
   totalWithdrawn: number;
   pendingWithdrawals: number;
   availableBalance: number;
 }
 
+interface SavedWithdrawalWallet {
+  method: string;
+  network: string;
+  address: string;
+}
+
 export function InvestorWithdrawPage() {
   const [withdrawals, setWithdrawals] = useState<any[]>([]);
   const [payoutMethods, setPayoutMethods] = useState<any[]>([]);
+  const [savedWallet, setSavedWallet] = useState<SavedWithdrawalWallet | null>(null);
   const [summary, setSummary] = useState<WithdrawalSummary>({
     totalInvestedCapital: 0,
     portfolioValuation: null,
@@ -51,6 +61,7 @@ export function InvestorWithdrawPage() {
         withdrawals: any[];
         summary: WithdrawalSummary;
         payoutMethods: any[];
+        savedWallet?: SavedWithdrawalWallet;
       }>('/api/investor/withdrawals');
 
       setWithdrawals(res.withdrawals || []);
@@ -58,14 +69,22 @@ export function InvestorWithdrawPage() {
       const methods = res.payoutMethods || [];
       setPayoutMethods(methods);
 
+      const wallet = res.savedWallet?.address ? res.savedWallet : null;
+      setSavedWallet(wallet);
+
       setPayoutMethod((prev) => {
         if (prev) return prev;
+        if (wallet?.method) return wallet.method;
         return methods[0] ? `${methods[0].name} (${methods[0].symbol})` : 'Bank Wire Settlement';
       });
       setPayoutNetwork((prev) => {
         if (prev) return prev;
+        if (wallet?.network) return wallet.network;
         return methods[0]?.network || 'SWIFT / IBAN';
       });
+      if (wallet?.address) {
+        setDestinationAddress((prev) => prev || wallet.address);
+      }
     } catch (err: any) {
       setLoadError(err?.message || 'Unable to load withdrawal details.');
     } finally {
@@ -115,7 +134,7 @@ export function InvestorWithdrawPage() {
         `Withdrawal request ${res.withdrawal.withdrawal_reference} for ${formatCurrency(parsedAmount)} submitted for Treasury processing.`
       );
       setWithdrawAmountText('');
-      setDestinationAddress('');
+      setDestinationAddress(savedWallet?.address || '');
       setWithdrawNotes('');
       await loadWithdrawals();
     } catch (err: any) {
@@ -206,14 +225,53 @@ export function InvestorWithdrawPage() {
               <div className="p-3 border border-[#146348]/30 bg-[#146348]/5 text-xs text-[#146348]">{feedback}</div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
               {/* Left: Withdrawal Request Form */}
-              <section className="lg:col-span-5 bg-white border border-[#E5E8EE] p-6 space-y-5">
+              <section className="lg:col-span-5 bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-5">
                 <div className="border-b border-[#E5E8EE] pb-3.5">
                   <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Request Withdrawal</h2>
                   <p className="text-xs text-[#4A5260] mt-0.5">
                     Select a payout channel and enter your receiving wallet or wire reference.
                   </p>
+                </div>
+
+                {/* Saved Withdrawal Wallet Banner */}
+                <div className="bg-[#FCFBF8] border border-[#E5E8EE] p-3.5 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-[#0B172A]">
+                      <Wallet className="w-3.5 h-3.5 text-[#997837]" />
+                      <span>Saved Profile Withdrawal Wallet</span>
+                    </div>
+                    <Link to="/portal" className="text-[11px] font-semibold text-[#997837] hover:underline">
+                      {savedWallet ? 'Edit in Profile' : 'Add in Profile'}
+                    </Link>
+                  </div>
+                  {savedWallet ? (
+                    <div className="space-y-1.5">
+                      <div className="text-[#4A5260]">
+                        {savedWallet.method || 'Configured Wallet'}
+                        {savedWallet.network ? ` · ${savedWallet.network}` : ''}
+                      </div>
+                      <div className="font-mono text-[#0B172A] break-all bg-white border border-[#E5E8EE] px-2.5 py-1.5">
+                        {savedWallet.address}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (savedWallet.method) setPayoutMethod(savedWallet.method);
+                          if (savedWallet.network) setPayoutNetwork(savedWallet.network);
+                          setDestinationAddress(savedWallet.address);
+                        }}
+                        className="px-2.5 py-1 text-[11px] font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#0B172A] hover:text-white cursor-pointer"
+                      >
+                        Use Saved Wallet
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-[#4A5260]">
+                      No withdrawal wallet saved on your profile yet. You can save one via Edit Profile or enter an address below.
+                    </p>
+                  )}
                 </div>
 
                 <form onSubmit={handleWithdrawSubmit} className="space-y-4 text-xs">
@@ -265,6 +323,11 @@ export function InvestorWithdrawPage() {
                         onChange={(e) => handlePayoutMethodChange(e.target.value)}
                         className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       >
+                        {savedWallet?.method &&
+                          !payoutMethods.some((m: any) => `${m.name} (${m.symbol})` === savedWallet.method) &&
+                          savedWallet.method !== 'Bank Wire Settlement' && (
+                            <option value={savedWallet.method}>{savedWallet.method}</option>
+                          )}
                         {payoutMethods.map((m: any) => (
                           <option key={m.id} value={`${m.name} (${m.symbol})`}>
                             {m.name} ({m.symbol})

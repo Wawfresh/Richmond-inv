@@ -51,6 +51,8 @@ export function InvestorOfferingsPage() {
   const [termsConfirmed, setTermsConfirmed] = useState(true);
   const [copiedAddress, setCopiedAddress] = useState(false);
 
+  const [availableCashBalance, setAvailableCashBalance] = useState<number>(0);
+
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -63,12 +65,17 @@ export function InvestorOfferingsPage() {
     Promise.all([
       apiRequest<{ offerings: ShareOffering[] }>('/api/investor/offerings'),
       apiRequest<{ paymentMethods: PaymentMethodOption[] }>('/api/investor/payment-methods'),
+      apiRequest<{ metrics?: { availableCashBalance?: number; cashBalance?: number } }>('/api/investor/dashboard').catch(
+        () => ({ metrics: { availableCashBalance: 0 } })
+      ),
     ])
-      .then(([offRes, pmRes]) => {
+      .then(([offRes, pmRes, dashRes]) => {
         const list = offRes.offerings || [];
         const methods = pmRes.paymentMethods || [];
+        const cashAvail = Number(dashRes?.metrics?.availableCashBalance || 0);
         setOfferings(list);
         setPaymentMethods(methods);
+        setAvailableCashBalance(cashAvail);
 
         const paramId = Number(searchParams.get('select'));
         const initialPlan = list.find((o) => o.id === paramId) || list[0] || null;
@@ -76,7 +83,9 @@ export function InvestorOfferingsPage() {
           setSelectedPlanId(String(initialPlan.id));
           setAmountInput(String(getPlanAmountBounds(initialPlan).minAmount));
         }
-        if (methods.length > 0) {
+        if (cashAvail > 0) {
+          setSelectedMethodId('account_balance');
+        } else if (methods.length > 0) {
           setSelectedMethodId(String(methods[0].id));
         }
       })
@@ -90,6 +99,8 @@ export function InvestorOfferingsPage() {
     () => offerings.find((o) => String(o.id) === selectedPlanId) || null,
     [offerings, selectedPlanId]
   );
+
+  const isAccountBalanceSelected = selectedMethodId === 'account_balance';
 
   const selectedMethod = useMemo(
     () => paymentMethods.find((m) => String(m.id) === selectedMethodId) || null,
@@ -177,17 +188,67 @@ export function InvestorOfferingsPage() {
       );
       return;
     }
-    if (!selectedMethod || !selectedMethod.wallet) {
+    if (!isAccountBalanceSelected && (!selectedMethod || !selectedMethod.wallet)) {
       setError('Please select an active payment method.');
       return;
     }
+    if (isAccountBalanceSelected && numericAmount > availableCashBalance) {
+      setError(
+        `Insufficient dashboard cash balance (${formatCurrency(availableCashBalance, selectedPlan.currency)} available).`
+      );
+      return;
+    }
     if (!termsConfirmed) {
-      setError('Please confirm that you have reviewed the plan terms and initiated the transfer.');
+      setError('Please confirm that you have reviewed the plan terms and risk disclosures.');
       return;
     }
 
     setSubmitting(true);
     try {
+      if (isAccountBalanceSelected) {
+        const idempotencyKey = `bal-${selectedPlan.id}-${numericAmount}-${Date.now()}`;
+        const balRes = await apiRequest<{
+          ok: boolean;
+          requestReference: string;
+          allocationReference: string;
+          remainingCashBalance?: number;
+          summary?: { availableCashBalance?: number; cashBalance?: number };
+          status: string;
+        }>('/api/investor/investments/from-balance', {
+          method: 'POST',
+          body: JSON.stringify({
+            offeringId: selectedPlan.id,
+            amount: numericAmount,
+            investorNotes: investorNotes.trim(),
+            termsConfirmed: true,
+            idempotencyKey,
+          }),
+        });
+
+        const nextBalance = Number(
+          balRes.summary?.availableCashBalance ??
+            balRes.remainingCashBalance ??
+            Math.max(0, availableCashBalance - numericAmount)
+        );
+        setAvailableCashBalance(nextBalance);
+        setReceipt({
+          requestReference: balRes.requestReference,
+          paymentReference: balRes.allocationReference,
+          status: 'completed',
+          planTitle: selectedPlan.title,
+          amount: numericAmount,
+          currency: selectedPlan.currency || 'USD',
+          methodLabel: 'Dashboard Account Balance',
+        });
+        setInvestorNotes('');
+        if (nextBalance <= 0 && paymentMethods.length > 0) {
+          setSelectedMethodId(String(paymentMethods[0].id));
+        }
+        return;
+      }
+
+      if (!selectedMethod) return;
+
       const idempotencyKey = `dep-${selectedPlan.id}-${selectedMethod.id}-${numericAmount}-${Date.now()}`;
       let res: {
         ok: boolean;
@@ -280,24 +341,43 @@ export function InvestorOfferingsPage() {
             )}
 
             {receipt && (
-              <div className="p-5 border border-[#146348]/35 bg-[#146348]/5 space-y-3">
+              <div className="p-4 sm:p-5 border border-[#146348]/35 bg-[#146348]/5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-sm font-semibold text-[#146348]">
                     <CheckCircle2 className="w-5 h-5 shrink-0" />
-                    <span>Deposit Notification Submitted</span>
+                    <span>
+                      {receipt.status === 'completed'
+                        ? 'Plan Investment Allocated from Account Balance'
+                        : 'Deposit Notification Submitted'}
+                    </span>
                   </div>
-                  <StatusBadge status={receipt.status} label="Pending Verification" />
+                  <StatusBadge
+                    status={receipt.status}
+                    label={receipt.status === 'completed' ? 'Allocated' : 'Pending Verification'}
+                  />
                 </div>
                 <p className="text-xs text-[#1C2026] leading-relaxed">
-                  Your deposit of{' '}
-                  <strong className="font-mono">{formatCurrency(receipt.amount, receipt.currency)}</strong> for{' '}
-                  <strong>{receipt.planTitle}</strong> via <strong>{receipt.methodLabel}</strong> has been logged and
-                  is awaiting manual administrative verification. Portfolio balances and share allocations are credited
-                  only after Treasury confirms receipt on-chain.
+                  {receipt.status === 'completed' ? (
+                    <>
+                      Your subscription of{' '}
+                      <strong className="font-mono">{formatCurrency(receipt.amount, receipt.currency)}</strong> into{' '}
+                      <strong>{receipt.planTitle}</strong> was settled from your{' '}
+                      <strong>{receipt.methodLabel}</strong> and allocated immediately to your portfolio ledger.
+                    </>
+                  ) : (
+                    <>
+                      Your deposit of{' '}
+                      <strong className="font-mono">{formatCurrency(receipt.amount, receipt.currency)}</strong> for{' '}
+                      <strong>{receipt.planTitle}</strong> via <strong>{receipt.methodLabel}</strong> has been logged
+                      and is awaiting manual administrative verification. Portfolio balances and share allocations are
+                      credited only after Treasury confirms receipt on-chain.
+                    </>
+                  )}
                 </p>
                 <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-[#0B172A] pt-1">
                   <span>
-                    Deposit Ref: <strong>{receipt.paymentReference}</strong>
+                    {receipt.status === 'completed' ? 'Allocation Ref:' : 'Deposit Ref:'}{' '}
+                    <strong>{receipt.paymentReference}</strong>
                   </span>
                   <span>
                     Order Ref: <strong>{receipt.requestReference}</strong>
@@ -311,10 +391,10 @@ export function InvestorOfferingsPage() {
                     Return to Dashboard
                   </Link>
                   <Link
-                    to="/portal/orders"
+                    to={receipt.status === 'completed' ? '/portal/portfolio' : '/portal/orders'}
                     className="px-4 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-white"
                   >
-                    Track Deposit Status
+                    {receipt.status === 'completed' ? 'View Portfolio' : 'Track Deposit Status'}
                   </Link>
                 </div>
               </div>
@@ -459,11 +539,16 @@ export function InvestorOfferingsPage() {
                       setSelectedMethodId(e.target.value);
                       setCopiedAddress(false);
                     }}
-                    disabled={paymentMethods.length === 0}
+                    disabled={paymentMethods.length === 0 && availableCashBalance <= 0}
                     className="w-full px-3.5 py-2.5 text-sm border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A] focus:outline-none focus:border-[#0B172A]"
                   >
-                    {paymentMethods.length === 0 ? (
-                      <option value="">No cryptocurrency payment methods enabled</option>
+                    {availableCashBalance > 0 && (
+                      <option value="account_balance">
+                        Account Balance ({formatCurrency(availableCashBalance, selectedPlan?.currency || 'USD')} Available)
+                      </option>
+                    )}
+                    {paymentMethods.length === 0 && availableCashBalance <= 0 ? (
+                      <option value="">No payment methods enabled</option>
                     ) : (
                       paymentMethods.map((m) => (
                         <option key={m.id} value={String(m.id)}>
@@ -474,50 +559,55 @@ export function InvestorOfferingsPage() {
                   </select>
                 </div>
 
-                <div>
-                  <label htmlFor="invest-tx-hash" className="block text-xs font-semibold text-[#0B172A] mb-1.5">
-                    Transaction Hash / Reference <span className="text-[#4A5260] font-normal">(Optional)</span>
-                  </label>
-                  <input
-                    id="invest-tx-hash"
-                    type="text"
-                    value={transactionHash}
-                    onChange={(e) => setTransactionHash(e.target.value)}
-                    placeholder="Paste your blockchain TXID or payment reference if available"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="w-full px-3.5 py-2.5 text-xs font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A] focus:outline-none focus:border-[#0B172A]"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {!isAccountBalanceSelected && (
                   <div>
-                    <label htmlFor="invest-evidence-file" className="block text-xs font-semibold text-[#0B172A] mb-1.5">
-                      Payment Receipt <span className="text-[#4A5260] font-normal">(Optional)</span>
+                    <label htmlFor="invest-tx-hash" className="block text-xs font-semibold text-[#0B172A] mb-1.5">
+                      Transaction Hash / Reference <span className="text-[#4A5260] font-normal">(Optional)</span>
                     </label>
-                    <label className="flex items-center gap-2 px-3 py-2 text-xs border border-[#D6DAE2] bg-[#FCFBF8] text-[#4A5260] hover:border-[#0B172A] cursor-pointer">
-                      <Upload className="w-3.5 h-3.5 text-[#997837] shrink-0" />
-                      <span className="truncate">{evidenceFile ? evidenceFile.name : 'Attach PDF / JPG / PNG'}</span>
-                      <input
-                        id="invest-evidence-file"
-                        ref={evidenceInputRef}
-                        type="file"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp"
-                        onChange={(e) => setEvidenceFile(e.target.files?.[0] || null)}
-                        className="sr-only"
-                      />
-                    </label>
+                    <input
+                      id="invest-tx-hash"
+                      type="text"
+                      value={transactionHash}
+                      onChange={(e) => setTransactionHash(e.target.value)}
+                      placeholder="Paste your blockchain TXID or payment reference if available"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full px-3.5 py-2.5 text-xs font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A] focus:outline-none focus:border-[#0B172A]"
+                    />
                   </div>
+                )}
+
+                <div className={`grid grid-cols-1 ${isAccountBalanceSelected ? '' : 'sm:grid-cols-2'} gap-4`}>
+                  {!isAccountBalanceSelected && (
+                    <div>
+                      <label htmlFor="invest-evidence-file" className="block text-xs font-semibold text-[#0B172A] mb-1.5">
+                        Payment Receipt <span className="text-[#4A5260] font-normal">(Optional)</span>
+                      </label>
+                      <label className="flex items-center gap-2 px-3 py-2 text-xs border border-[#D6DAE2] bg-[#FCFBF8] text-[#4A5260] hover:border-[#0B172A] cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-[#997837] shrink-0" />
+                        <span className="truncate">{evidenceFile ? evidenceFile.name : 'Attach PDF / JPG / PNG'}</span>
+                        <input
+                          id="invest-evidence-file"
+                          ref={evidenceInputRef}
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          onChange={(e) => setEvidenceFile(e.target.files?.[0] || null)}
+                          className="sr-only"
+                        />
+                      </label>
+                    </div>
+                  )}
                   <div>
                     <label htmlFor="invest-notes" className="block text-xs font-semibold text-[#0B172A] mb-1.5">
-                      Deposit Note <span className="text-[#4A5260] font-normal">(Optional)</span>
+                      {isAccountBalanceSelected ? 'Subscription Note' : 'Deposit Note'}{' '}
+                      <span className="text-[#4A5260] font-normal">(Optional)</span>
                     </label>
                     <input
                       id="invest-notes"
                       type="text"
                       value={investorNotes}
                       onChange={(e) => setInvestorNotes(e.target.value)}
-                      placeholder="Optional note for Treasury"
+                      placeholder="Optional note for records"
                       className="w-full px-3 py-2 text-xs border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                     />
                   </div>
@@ -526,7 +616,51 @@ export function InvestorOfferingsPage() {
 
               {/* Right Column: Dynamic Payment Instructions & Confirm CTA */}
               <div className="lg:col-span-6 space-y-5">
-                {selectedMethod && selectedMethod.wallet ? (
+                {isAccountBalanceSelected ? (
+                  <div className="border border-[#0B172A]/20 bg-[#FCFBF8] p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E8EE] pb-3.5">
+                      <div className="flex items-center gap-2">
+                        <Wallet className="w-4 h-4 text-[#997837]" />
+                        <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Account Balance Settlement</h2>
+                      </div>
+                      <span className="px-2.5 py-0.5 text-[11px] font-mono font-semibold uppercase tracking-wider bg-[#146348] text-white">
+                        Instant Allocation
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="bg-white border border-[#E5E8EE] p-3">
+                        <div className="text-[#4A5260]">Available Cash Balance</div>
+                        <div className="font-mono text-base font-semibold text-[#146348] tabular-nums mt-0.5">
+                          {formatCurrency(availableCashBalance, selectedPlan?.currency || 'USD')}
+                        </div>
+                      </div>
+                      <div className="bg-white border border-[#E5E8EE] p-3">
+                        <div className="text-[#4A5260]">Remaining Balance After</div>
+                        <div className="font-mono text-base font-semibold text-[#0B172A] tabular-nums mt-0.5">
+                          {formatCurrency(
+                            Math.max(0, availableCashBalance - (Number.isFinite(numericAmount) ? numericAmount : 0)),
+                            selectedPlan?.currency || 'USD'
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#4A5260] leading-relaxed">
+                      Confirming will deduct{' '}
+                      <strong className="font-mono text-[#0B172A]">
+                        {formatCurrency(
+                          Number.isFinite(numericAmount) && numericAmount > 0
+                            ? numericAmount
+                            : selectedBounds.minAmount,
+                          selectedPlan?.currency || 'USD'
+                        )}
+                      </strong>{' '}
+                      from your dashboard cash balance and immediately allocate shares in{' '}
+                      <strong className="text-[#0B172A]">{selectedPlan?.title || 'the selected plan'}</strong>.
+                    </p>
+                  </div>
+                ) : selectedMethod && selectedMethod.wallet ? (
                   <div className="border border-[#0B172A]/20 bg-[#FCFBF8] p-5 sm:p-6 space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E8EE] pb-3.5">
                       <div className="flex items-center gap-2">
@@ -553,7 +687,7 @@ export function InvestorOfferingsPage() {
                     </div>
 
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4A5260]">
                           {selectedMethod.wallet.label || `${selectedMethod.name} Deposit Wallet Address`}
                         </span>
@@ -612,18 +746,38 @@ export function InvestorOfferingsPage() {
                     className="mt-0.5"
                   />
                   <span>
-                    I confirm that I have reviewed the investment plan terms and risk disclosures, and understand my
-                    deposit will remain in <strong>Pending Verification</strong> until confirmed by Treasury
-                    Administration.
+                    {isAccountBalanceSelected ? (
+                      <>
+                        I confirm that I have reviewed the investment plan terms and risk disclosures, and authorize
+                        immediate allocation from my available dashboard balance.
+                      </>
+                    ) : (
+                      <>
+                        I confirm that I have reviewed the investment plan terms and risk disclosures, and understand my
+                        deposit will remain in <strong>Pending Verification</strong> until confirmed by Treasury
+                        Administration.
+                      </>
+                    )}
                   </span>
                 </label>
 
                 <button
                   type="submit"
-                  disabled={submitting || !selectedPlan || !selectedMethod || kycBlockedForPlan}
+                  disabled={
+                    submitting ||
+                    !selectedPlan ||
+                    (!isAccountBalanceSelected && !selectedMethod) ||
+                    kycBlockedForPlan
+                  }
                   className="w-full py-3.5 px-6 text-sm font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] disabled:opacity-55 cursor-pointer transition-colors"
                 >
-                  {submitting ? 'Submitting Deposit Notification...' : 'I Have Made The Payment'}
+                  {submitting
+                    ? isAccountBalanceSelected
+                      ? 'Allocating Plan Investment...'
+                      : 'Submitting Deposit Notification...'
+                    : isAccountBalanceSelected
+                    ? 'Invest from Account Balance'
+                    : 'I Have Made The Payment'}
                 </button>
               </div>
             </form>

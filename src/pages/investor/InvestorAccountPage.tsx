@@ -12,14 +12,21 @@ export function InvestorAccountPage() {
   const [requestedValue, setRequestedValue] = useState('');
   const [reason, setReason] = useState('');
   const [passForm, setPassForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [walletForm, setWalletForm] = useState({ method: '', network: '', address: '' });
+  const [savingWallet, setSavingWallet] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
   const loadAccount = async () => {
     setLoading(true);
     try {
-      const res = await apiRequest('/api/investor/account');
+      const res: any = await apiRequest('/api/investor/account');
       setData(res);
+      setWalletForm({
+        method: res?.profile?.withdrawal_wallet_method || '',
+        network: res?.profile?.withdrawal_wallet_network || '',
+        address: res?.profile?.withdrawal_wallet_address || '',
+      });
     } finally {
       setLoading(false);
     }
@@ -60,6 +67,29 @@ export function InvestorAccountPage() {
       setPassForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (err: any) {
       setError(err?.message || 'Unable to update password.');
+    }
+  };
+
+  const handleSaveWithdrawalWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    setSavingWallet(true);
+    try {
+      await apiRequest('/api/investor/account/withdrawal-wallet', {
+        method: 'PUT',
+        body: JSON.stringify({
+          withdrawalWalletMethod: walletForm.method,
+          withdrawalWalletNetwork: walletForm.network,
+          withdrawalWalletAddress: walletForm.address,
+        }),
+      });
+      setFeedback('Saved withdrawal wallet updated. It will appear automatically on the Withdraw Funds page.');
+      await loadAccount();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to update withdrawal wallet.');
+    } finally {
+      setSavingWallet(false);
     }
   };
 
@@ -143,10 +173,81 @@ export function InvestorAccountPage() {
                         .join(', ') || '—'}
                     </dd>
                   </div>
+                  <div className="sm:col-span-2 pt-3 border-t border-[#E5E8EE]">
+                    <dt className="text-[#4A5260]">Saved Withdrawal Wallet</dt>
+                    <dd className="mt-0.5 font-mono break-all text-[#0B172A]">
+                      {data?.profile?.withdrawal_wallet_address
+                        ? `${data.profile.withdrawal_wallet_method || 'Wallet'}${
+                            data.profile.withdrawal_wallet_network ? ` (${data.profile.withdrawal_wallet_network})` : ''
+                          }: ${data.profile.withdrawal_wallet_address}`
+                        : 'Not configured'}
+                    </dd>
+                  </div>
                 </dl>
               </section>
 
-              <section className="bg-white border border-[#E5E8EE] p-6 space-y-4">
+              <section className="bg-white border border-[#E5E8EE] p-5 sm:p-6 space-y-4">
+                <div className="border-b border-[#E5E8EE] pb-3">
+                  <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Saved Withdrawal Wallet</h2>
+                  <p className="text-xs text-[#4A5260] mt-0.5">
+                    Save your public payout address so it displays and pre-fills on Withdraw Funds. Never enter seed phrases or private keys.
+                  </p>
+                </div>
+                <form onSubmit={handleSaveWithdrawalWallet} className="space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold mb-1">Payout Method / Asset</label>
+                      <input
+                        type="text"
+                        list="acct-wallet-method-list"
+                        value={walletForm.method}
+                        onChange={(e) => setWalletForm({ ...walletForm, method: e.target.value })}
+                        placeholder="e.g. Tether (USDT) or Bitcoin (BTC)"
+                        className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8]"
+                      />
+                      <datalist id="acct-wallet-method-list">
+                        <option value="Bitcoin (BTC)" />
+                        <option value="Ethereum (ETH)" />
+                        <option value="Tether (USDT)" />
+                        <option value="USD Coin (USDC)" />
+                        <option value="Solana (SOL)" />
+                        <option value="Bank Wire Settlement" />
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Network</label>
+                      <input
+                        type="text"
+                        value={walletForm.network}
+                        onChange={(e) => setWalletForm({ ...walletForm, network: e.target.value })}
+                        placeholder="e.g. TRC20, ERC20, Mainnet"
+                        className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Public Receiving Wallet Address / Account Ref</label>
+                    <input
+                      type="text"
+                      value={walletForm.address}
+                      onChange={(e) => setWalletForm({ ...walletForm, address: e.target.value })}
+                      placeholder="Enter public receiving address (leave blank to clear)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingWallet}
+                    className="px-5 py-2.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] cursor-pointer disabled:opacity-60"
+                  >
+                    {savingWallet ? 'Saving Wallet...' : 'Save Withdrawal Wallet'}
+                  </button>
+                </form>
+              </section>
+
+              <section className="bg-white border border-[#E5E8EE] p-5 sm:p-6 space-y-4">
                 <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Submit Profile Change Request</h2>
                 <form onSubmit={handleRequestChange} className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

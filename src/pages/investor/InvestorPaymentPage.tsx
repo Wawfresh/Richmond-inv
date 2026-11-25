@@ -229,7 +229,7 @@ export function InvestorPaymentPage() {
                   </p>
                 </div>
 
-                <div className="bg-[#060E1C] border border-[#B5924C]/50 p-5 shrink-0 min-w-[240px]">
+                <div className="bg-[#060E1C] border border-[#B5924C]/50 p-5 shrink-0 w-full sm:w-auto sm:min-w-[240px]">
                   <div className="text-[11px] uppercase tracking-widest text-[#C9A968]">Requested Amount Due</div>
                   <div className="font-mono text-3xl font-semibold text-white tabular-nums mt-1">
                     {formatCurrency(requestRow.total_amount, requestRow.currency)}

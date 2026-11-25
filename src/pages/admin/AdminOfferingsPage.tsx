@@ -544,8 +544,8 @@ export function AdminOfferingsPage() {
 
       {/* Create / Edit Investment Plan Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="relative w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-5 sm:p-6 space-y-4 my-auto max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="relative w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <h2 className="font-serif text-lg font-semibold text-[#FCFBF8]">
                 {editingId ? 'Edit Investment Plan' : 'Create New Investment Plan'}

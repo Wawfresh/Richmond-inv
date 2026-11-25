@@ -139,7 +139,7 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
 
       {/* Institutional Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 bg-[#0B172A] text-[#FCFBF8] flex flex-col border-r border-[#1E365C] transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] bg-[#0B172A] text-[#FCFBF8] flex flex-col border-r border-[#1E365C] transition-transform duration-200 lg:static lg:translate-x-0 no-print ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -269,18 +269,18 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-[#FCFBF8] border-b border-[#E5E8EE] px-4 sm:px-8 flex items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-16 bg-[#FCFBF8] border-b border-[#E5E8EE] px-3 sm:px-8 flex items-center justify-between gap-2 sm:gap-4 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open portal navigation"
-              className="lg:hidden inline-flex items-center justify-center w-10 h-10 border border-[#D6DAE2] bg-white text-[#0B172A] shrink-0"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 border border-[#D6DAE2] bg-white text-[#0B172A] shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="text-xs sm:text-sm font-medium text-[#4A5260] truncate">
-              <span className="text-[#0B172A] font-semibold uppercase tracking-wider text-xs">{breadcrumbLabel}</span>
+              <span className="text-[#0B172A] font-semibold uppercase tracking-wider text-[11px] sm:text-xs">{breadcrumbLabel}</span>
               {variant === 'admin' && (
                 <>
                   <span className="mx-2 text-[#D6DAE2] hidden sm:inline">|</span>
@@ -291,19 +291,19 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
               )}
               {variant === 'investor' && (
                 <>
-                  <span className="mx-2 text-[#D6DAE2]">/</span>
-                  <span>{portalTitle}</span>
+                  <span className="mx-2 text-[#D6DAE2] hidden sm:inline">/</span>
+                  <span className="hidden sm:inline">{portalTitle}</span>
                 </>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <HeaderLanguageSelector />
             {variant === 'investor' && (
               <Link
                 to="/portal/offerings"
-                className="px-4 h-10 inline-flex items-center text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap"
+                className="px-2.5 sm:px-4 h-9 sm:h-10 inline-flex items-center text-[11px] sm:text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] transition-colors whitespace-nowrap"
               >
                 Browse Offerings
               </Link>
@@ -354,7 +354,7 @@ export function PortalShell({ portalTitle, breadcrumbLabel, navItems, children, 
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-8 pb-20 max-w-[1360px] w-full mx-auto">{children}</main>
+        <main className="flex-1 min-w-0 p-4 sm:p-8 pb-24 sm:pb-20 max-w-[1360px] w-full mx-auto">{children}</main>
       </div>
       {variant === 'investor' && <TelegramSupportFloat sidebarOffset />}
     </div>

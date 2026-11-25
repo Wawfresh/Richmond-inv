@@ -217,7 +217,7 @@ export function OfferingsPublicPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 sm:flex-initial min-w-[210px]">
+              <div className="relative flex-1 sm:flex-initial w-full sm:w-auto sm:min-w-[210px]">
                 <Search className="w-3.5 h-3.5 text-[#4A5260] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"

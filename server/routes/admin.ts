@@ -18,6 +18,7 @@ import {
 } from '../lib/email.ts';
 import { createNotification } from '../lib/notifications.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
+import { containsForbiddenSecretMaterial } from '../lib/walletVerification.ts';
 import {
   createPrivateUploader,
   resolveSafeStoragePath,
@@ -82,6 +83,7 @@ adminRouter.get('/dashboard', async (_req, res, next) => {
       pendingWithdrawalsTotal,
       completedWithdrawalsSum,
       recentWithdrawals,
+      cashBalanceTotal,
     ] = await Promise.all([
       db('users').where({ account_type: 'investor' }).count('id as count').first(),
       db('users').where({ account_type: 'investor', account_status: 'active' }).count('id as count').first(),
@@ -239,6 +241,7 @@ adminRouter.get('/dashboard', async (_req, res, next) => {
           'investor_profiles.first_name',
           'investor_profiles.last_name'
         ),
+      db('investor_profiles').sum('cash_balance as total').first(),
     ]);
 
     const dividendsMap = new Map<string, number>();
@@ -267,9 +270,10 @@ adminRouter.get('/dashboard', async (_req, res, next) => {
     );
     const totalDividendsDistributed = Number(dividendsTotal?.total || 0);
     const totalWithdrawn = Number(completedWithdrawalsSum?.total || 0);
+    const totalCashCredits = Number(cashBalanceTotal?.total || 0);
     const availablePlatformBalance = Math.max(
       0,
-      Number((totalAllocatedCapital + totalDividendsDistributed - totalWithdrawn).toFixed(2))
+      Number((totalAllocatedCapital + totalDividendsDistributed + totalCashCredits - totalWithdrawn).toFixed(2))
     );
 
     const activePortfolios = (portfolioRows as any[])
@@ -312,6 +316,7 @@ adminRouter.get('/dashboard', async (_req, res, next) => {
         totalAllocatedCapital,
         availableReserveCapital,
         availablePlatformBalance,
+        totalCashCredits,
         totalWithdrawn,
         totalDividendsDistributed,
         declaredDividendsPending: Number(declaredDividends?.total || 0),
@@ -361,7 +366,11 @@ adminRouter.get('/investors', requireAdmin('investors.view'), async (req, res, n
         'investor_profiles.last_name',
         'investor_profiles.telephone',
         'investor_profiles.country_of_residence',
-        'investor_profiles.kyc_status'
+        'investor_profiles.kyc_status',
+        'investor_profiles.cash_balance',
+        'investor_profiles.withdrawal_wallet_method',
+        'investor_profiles.withdrawal_wallet_network',
+        'investor_profiles.withdrawal_wallet_address'
       );
 
     if (status) query = query.where('users.account_status', status);
@@ -403,8 +412,9 @@ adminRouter.get('/investors/:id', requireAdmin('investors.view'), async (req, re
       .where('investor_portfolios.user_id', userId)
       .select('investor_portfolios.*', 'share_offerings.title as offering_title');
     const changeRequests = await db('profile_change_requests').where({ user_id: userId }).orderBy('created_at', 'desc');
+    const summary = await computeInvestorWithdrawableSummary(db, userId);
 
-    res.json({ user, profile, kycSubmissions, investmentRequests, holdings, changeRequests });
+    res.json({ user, profile, kycSubmissions, investmentRequests, holdings, changeRequests, summary });
   } catch (err) {
     next(err);
   }
@@ -482,6 +492,9 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
       city: z.string().trim().max(100).optional().default(''),
       stateRegion: z.string().trim().max(100).optional().default(''),
       postalCode: z.string().trim().max(40).optional().default(''),
+      withdrawalWalletMethod: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletNetwork: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletAddress: z.string().trim().max(255).optional().default(''),
       kycStatus: z.enum([
         'not_submitted',
         'submitted',
@@ -496,6 +509,20 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid investor details.' });
+      return;
+    }
+
+    if (containsForbiddenSecretMaterial(parsed.data.withdrawalWalletAddress)) {
+      res.status(400).json({
+        error: 'Security protection: never enter recovery phrases, private keys, or wallet passwords.',
+      });
+      return;
+    }
+
+    if (parsed.data.withdrawalWalletAddress && parsed.data.withdrawalWalletAddress.length < 8) {
+      res.status(400).json({
+        error: 'Withdrawal wallet address or payout reference must be at least 8 characters when provided.',
+      });
       return;
     }
 
@@ -554,6 +581,9 @@ adminRouter.put('/investors/:id', requireAdmin('investors.manage'), async (req, 
         city: parsed.data.city || emptyOptional,
         state_region: parsed.data.stateRegion || emptyOptional,
         postal_code: parsed.data.postalCode || emptyOptional,
+        withdrawal_wallet_method: parsed.data.withdrawalWalletMethod || null,
+        withdrawal_wallet_network: parsed.data.withdrawalWalletNetwork || null,
+        withdrawal_wallet_address: parsed.data.withdrawalWalletAddress || null,
         kyc_status: nextKycStatus,
         updated_at: now,
       });
@@ -700,6 +730,201 @@ adminRouter.post('/investors/:id/access-dashboard', requireAdmin('investors.mana
   }
 });
 
+adminRouter.post('/investors/:id/fund', requireAdmin('portfolio.manage'), async (req, res, next) => {
+  try {
+    const schema = z.object({
+      mode: z.enum(['balance', 'plan']),
+      amount: z.coerce.number().positive('Funding amount must be greater than 0.').max(100000000),
+      offeringId: z.coerce.number().int().positive().optional(),
+      notes: z.string().trim().max(500).optional().default(''),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid account funding request.' });
+      return;
+    }
+
+    const db = getDb();
+    const userId = Number(req.params.id);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      res.status(400).json({ error: 'Invalid investor identifier.' });
+      return;
+    }
+
+    const investor = await db('users').where({ id: userId, account_type: 'investor' }).first();
+    const profile = await db('investor_profiles').where({ user_id: userId }).first();
+    if (!investor || !profile) {
+      res.status(404).json({ error: 'Investor not found.' });
+      return;
+    }
+
+    const amount = Number(parsed.data.amount.toFixed(2));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      res.status(400).json({ error: 'Please enter a valid positive funding amount.' });
+      return;
+    }
+
+    const now = new Date();
+    const notes = parsed.data.notes;
+
+    if (parsed.data.mode === 'balance') {
+      const fundRef = generateReference('RINV-FND');
+      await db.transaction(async (trx) => {
+        const freshProfile = await trx('investor_profiles').where({ user_id: userId }).first();
+        const nextCash = Number((Number(freshProfile?.cash_balance || 0) + amount).toFixed(2));
+        await trx('investor_profiles').where({ user_id: userId }).update({
+          cash_balance: nextCash,
+          updated_at: now,
+        });
+
+        await trx('portfolio_transactions').insert({
+          transaction_reference: generateReference('RINV-TX'),
+          user_id: userId,
+          offering_id: null,
+          investment_request_id: null,
+          transaction_type: 'account_credit',
+          quantity: 0,
+          unit_price: 0,
+          amount,
+          currency: 'USD',
+          accounting_reference: fundRef,
+          description: notes
+            ? `Dashboard balance credited by administration: ${notes}`
+            : 'Dashboard balance credited directly by administration',
+          recorded_by: req.authUser!.id,
+          occurred_at: now,
+        });
+      });
+
+      await createNotification({
+        userId,
+        category: 'account_funding',
+        title: `Account Balance Credited (${fundRef})`,
+        message: `Administration credited USD ${amount.toLocaleString()} directly to your dashboard balance.${notes ? ` Note: ${notes}` : ''}`,
+      });
+
+      await writeAuditLog({
+        actorUserId: req.authUser!.id,
+        action: 'investor.funded_balance',
+        entityType: 'user',
+        entityId: userId,
+        newData: { mode: 'balance', amount, reference: fundRef, notes },
+        req,
+      });
+
+      const summary = await computeInvestorWithdrawableSummary(db, userId);
+      res.status(201).json({
+        ok: true,
+        mode: 'balance',
+        amount,
+        reference: fundRef,
+        summary,
+      });
+      return;
+    }
+
+    if (!parsed.data.offeringId) {
+      res.status(400).json({ error: 'Please select an available investment plan.' });
+      return;
+    }
+
+    const offering = await db('share_offerings').where({ id: parsed.data.offeringId }).first();
+    if (!offering) {
+      res.status(404).json({ error: 'Selected investment plan not found.' });
+      return;
+    }
+    if (offering.status !== 'published') {
+      res.status(400).json({ error: 'Direct plan investments can only be allocated into published plans.' });
+      return;
+    }
+
+    const unitPrice = Math.max(0.01, Number(offering.share_price || 1));
+    const minAmount = Number(offering.min_amount || Number(offering.min_quantity || 1) * unitPrice);
+    const maxAmount = Number(offering.max_amount || Number(offering.max_quantity || 10000) * unitPrice);
+    if (amount < minAmount || amount > maxAmount) {
+      res.status(400).json({
+        error: `Amount for ${offering.title} must be between ${offering.currency} ${minAmount.toLocaleString()} and ${offering.currency} ${maxAmount.toLocaleString()}.`,
+      });
+      return;
+    }
+
+    const requestedQuantity = Math.max(1, Math.round(amount / unitPrice));
+    if (Number(offering.available_quantity) < requestedQuantity) {
+      res.status(400).json({
+        error: `Insufficient authorized units remaining in ${offering.title} (${offering.available_quantity} units available).`,
+      });
+      return;
+    }
+
+    const requestReference = generateReference('RINV-REQ');
+    let allocationResult: { allocationRef: string; txRef: string; offeringTitle: string } | null = null;
+    let createdRequestId = 0;
+
+    await db.transaction(async (trx) => {
+      const [reqId] = await trx('investment_requests').insert({
+        request_reference: requestReference,
+        user_id: userId,
+        offering_id: offering.id,
+        requested_quantity: requestedQuantity,
+        unit_price: unitPrice,
+        total_amount: amount,
+        currency: offering.currency || 'USD',
+        status: 'approved',
+        eligibility_passed: true,
+        terms_confirmed: true,
+        investor_notes: notes || 'Funded directly into investment plan by administration',
+        admin_notes: notes || 'Direct administrative plan funding and share allocation',
+        reviewed_by: req.authUser!.id,
+        reviewed_at: now,
+      });
+      createdRequestId = reqId;
+      const requestRow = await trx('investment_requests').where({ id: reqId }).first();
+      allocationResult = await executeShareAllocationTx(trx, requestRow, null, req.authUser!.id);
+    });
+
+    await createNotification({
+      userId,
+      category: 'account_funding',
+      title: `Plan Investment Funded (${requestReference})`,
+      message: `Administration allocated ${offering.currency || 'USD'} ${amount.toLocaleString()} directly into ${offering.title} (${allocationResult!.allocationRef}).`,
+      relatedEntityType: 'investment_request',
+      relatedEntityId: createdRequestId,
+    });
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      action: 'investor.funded_plan',
+      entityType: 'investment_request',
+      entityId: createdRequestId,
+      newData: {
+        mode: 'plan',
+        offeringId: offering.id,
+        offeringTitle: offering.title,
+        amount,
+        requestedQuantity,
+        requestReference,
+        allocationRef: allocationResult!.allocationRef,
+        notes,
+      },
+      req,
+    });
+
+    const summary = await computeInvestorWithdrawableSummary(db, userId);
+    res.status(201).json({
+      ok: true,
+      mode: 'plan',
+      amount,
+      offeringTitle: offering.title,
+      reference: requestReference,
+      allocationReference: allocationResult!.allocationRef,
+      summary,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 adminRouter.post('/clear-balances', requireAdmin('portfolio.manage'), async (req, res, next) => {
   try {
     const db = getDb();
@@ -728,6 +953,27 @@ adminRouter.post('/clear-balances', requireAdmin('portfolio.manage'), async (req
         total_shares: 0,
         total_invested_amount: 0,
         current_unit_valuation: null,
+        updated_at: now,
+      });
+
+      const fundedProfiles = await trx('investor_profiles').where('cash_balance', '>', 0);
+      for (const fp of fundedProfiles) {
+        await trx('portfolio_transactions').insert({
+          transaction_reference: generateReference('RINV-CLR'),
+          user_id: fp.user_id,
+          offering_id: null,
+          transaction_type: 'balance_adjustment',
+          quantity: 0,
+          unit_price: 0,
+          amount: -Number(fp.cash_balance || 0),
+          currency: 'USD',
+          accounting_reference: `ADMIN-CLEAR-${Date.now()}`,
+          description: `Dashboard cash balance cleared by administration: ${reason}`,
+          occurred_at: now,
+        });
+      }
+      await trx('investor_profiles').update({
+        cash_balance: 0,
         updated_at: now,
       });
 
@@ -811,6 +1057,27 @@ adminRouter.post('/investors/:id/clear-balance', requireAdmin('portfolio.manage'
         total_shares: 0,
         total_invested_amount: 0,
         current_unit_valuation: null,
+        updated_at: now,
+      });
+
+      if (Number(profile.cash_balance || 0) > 0) {
+        await trx('portfolio_transactions').insert({
+          transaction_reference: generateReference('RINV-CLR'),
+          user_id: userId,
+          offering_id: null,
+          transaction_type: 'balance_adjustment',
+          quantity: 0,
+          unit_price: 0,
+          amount: -Number(profile.cash_balance || 0),
+          currency: 'USD',
+          accounting_reference: `ADMIN-CLEAR-${userId}`,
+          description: `Dashboard cash balance cleared by administration: ${reason}`,
+          occurred_at: now,
+        });
+      }
+
+      await trx('investor_profiles').where({ user_id: userId }).update({
+        cash_balance: 0,
         updated_at: now,
       });
 

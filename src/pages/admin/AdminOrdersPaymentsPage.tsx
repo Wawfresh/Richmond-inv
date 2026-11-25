@@ -1268,8 +1268,8 @@ export function AdminOrdersPaymentsPage() {
 
       {/* Decision Notes Modal (Replaces window.prompt cleanly on mobile & desktop) */}
       {decisionModal && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <div>
                 <div className="text-[11px] font-mono text-[#C9A968]">{decisionModal.reference}</div>
@@ -1337,8 +1337,8 @@ export function AdminOrdersPaymentsPage() {
 
       {/* Add Crypto Method & Wallet Modal */}
       {addMethodOpen && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-4 my-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <h2 className="font-serif text-lg font-semibold text-[#FCFBF8]">Add Cryptocurrency Payment Method</h2>
               <button
@@ -1501,8 +1501,8 @@ export function AdminOrdersPaymentsPage() {
 
       {/* Edit Method & Wallet Modal */}
       {editDraft && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-4 my-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <h2 className="font-serif text-lg font-semibold text-[#FCFBF8]">
                 Edit Crypto Method &amp; Treasury Wallet
@@ -1647,8 +1647,8 @@ export function AdminOrdersPaymentsPage() {
 
       {/* Confirm Delete Unused Method Modal */}
       {deletingMethod && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <h2 className="font-serif text-lg font-semibold text-[#FCFBF8]">Remove Payment Method</h2>
               <button

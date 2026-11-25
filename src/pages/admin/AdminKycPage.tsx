@@ -564,11 +564,11 @@ export function AdminKycPage() {
       {/* Document Inspection Modal */}
       {previewDoc && (
         <div
-          className="fixed inset-0 z-50 bg-[#0B172A]/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#0B172A]/80 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
           onClick={closePreview}
         >
           <div
-            className="bg-white border border-[#D6DAE2] w-full max-w-4xl max-h-[90vh] flex flex-col"
+            className="bg-white border border-[#D6DAE2] w-full max-w-4xl max-h-[90dvh] flex flex-col my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 border-b border-[#E5E8EE] flex items-center justify-between gap-4">

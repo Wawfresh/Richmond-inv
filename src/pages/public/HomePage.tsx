@@ -127,13 +127,13 @@ export function HomePage() {
     <CorporateLayout>
       {/* 1. Institutional Hero Section */}
       <section className="bg-[#0B172A] text-[#FCFBF8] border-b border-[#1E365C]">
-        <div className="max-w-[1280px] mx-auto px-6 py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-between space-y-8">
-            <div className="space-y-6">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 sm:py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-12 items-stretch">
+          <div className="lg:col-span-6 flex flex-col justify-between space-y-6 sm:space-y-8">
+            <div className="space-y-5 sm:space-y-6">
               <div className="text-xs uppercase tracking-[0.2em] text-[#C9A968] font-medium">
                 {heroKicker}
               </div>
-              <h1 className="font-serif text-4xl sm:text-5xl lg:text-[54px] font-semibold leading-[1.08] tracking-tight text-[#FCFBF8]">
+              <h1 className="font-serif text-3xl sm:text-5xl lg:text-[54px] font-semibold leading-[1.08] tracking-tight text-[#FCFBF8]">
                 {pageTitle}
               </h1>
               <p className="text-base sm:text-lg text-[#C8D0DC] leading-relaxed max-w-xl">
@@ -141,17 +141,17 @@ export function HomePage() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 pt-2">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-2">
               <Link
                 to="/offerings"
-                className="inline-flex items-center gap-2 px-6 py-3.5 text-sm font-semibold bg-[#B5924C] text-[#060E1C] hover:bg-[#C9A968] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 px-5 sm:px-6 py-3.5 text-sm font-semibold bg-[#B5924C] text-[#060E1C] hover:bg-[#C9A968] transition-colors whitespace-nowrap"
               >
                 Explore Share Offerings
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 to="/register"
-                className="inline-flex items-center justify-center px-6 py-3.5 text-sm font-medium border border-[#3B5278] text-[#FCFBF8] hover:border-[#C9A968] transition-colors whitespace-nowrap"
+                className="inline-flex items-center justify-center px-5 sm:px-6 py-3.5 text-sm font-medium border border-[#3B5278] text-[#FCFBF8] hover:border-[#C9A968] transition-colors whitespace-nowrap"
               >
                 Open Investor Account
               </Link>
@@ -177,7 +177,7 @@ export function HomePage() {
 
         {/* Full-Width Structural Summary Row */}
         <div className="border-t border-[#1E365C] bg-[#060E1C]">
-          <div className="max-w-[1280px] mx-auto px-6 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 grid grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 text-sm">
             <div>
               <div className="text-xs uppercase tracking-widest text-[#8E99AA]">Active Offerings</div>
               <div className="font-mono text-xl font-semibold text-[#FCFBF8] mt-1 tabular-nums">
@@ -201,8 +201,8 @@ export function HomePage() {
       </section>
 
       {/* 2. Corporate Introduction & Philosophy */}
-      <section className="max-w-[1280px] mx-auto px-6 py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch">
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-14 sm:py-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-12 items-stretch">
           <div className="lg:col-span-5">
             <div className="h-full min-h-[300px] bg-[#EFECE3] border border-[#E5E8EE] overflow-hidden">
               <img
@@ -250,8 +250,8 @@ export function HomePage() {
       </section>
 
       {/* 3. Available Share Offerings (Live Database Catalog) */}
-      <section className="bg-[#FCFBF8] border-y border-[#E5E8EE] py-20">
-        <div className="max-w-[1280px] mx-auto px-6 space-y-10">
+      <section className="bg-[#FCFBF8] border-y border-[#E5E8EE] py-14 sm:py-20">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 space-y-10">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E5E8EE] pb-6">
             <div>
               <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">
@@ -346,8 +346,8 @@ export function HomePage() {
       </section>
 
       {/* 4. Investment Process & Strategic Context */}
-      <section className="max-w-[1280px] mx-auto px-6 py-20 space-y-16">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch">
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-14 sm:py-20 space-y-12 sm:space-y-16">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-12 items-stretch">
           <div className="lg:col-span-7 space-y-8">
             <div>
               <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">
@@ -386,7 +386,7 @@ export function HomePage() {
         </div>
 
         {/* Investor Benefits */}
-        <div className="bg-[#0B172A] text-[#FCFBF8] p-8 sm:p-12 border border-[#1E365C]">
+        <div className="bg-[#0B172A] text-[#FCFBF8] p-6 sm:p-12 border border-[#1E365C]">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-4 space-y-3">
               <div className="text-xs uppercase tracking-[0.18em] text-[#C9A968]">Shareholder Standards</div>
@@ -408,8 +408,8 @@ export function HomePage() {
       </section>
 
       {/* 5. Corporate Announcements & Insights */}
-      <section className="bg-[#FCFBF8] border-y border-[#E5E8EE] py-20">
-        <div className="max-w-[1280px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
+      <section className="bg-[#FCFBF8] border-y border-[#E5E8EE] py-14 sm:py-20">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-12 items-start">
           <div className="lg:col-span-5 space-y-5">
             <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">
               Investor Relations
@@ -458,8 +458,8 @@ export function HomePage() {
       </section>
 
       {/* 6. Frequently Asked Questions */}
-      <section className="max-w-[1280px] mx-auto px-6 py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6 py-14 sm:py-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-12">
           <div className="lg:col-span-4 space-y-4">
             <div className="text-xs uppercase tracking-[0.18em] text-[#997837] font-semibold">
               Investor Guidance

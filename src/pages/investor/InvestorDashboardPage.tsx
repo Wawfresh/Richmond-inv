@@ -29,6 +29,9 @@ interface ProfileDraft {
   city: string;
   stateRegion: string;
   postalCode: string;
+  withdrawalWalletMethod: string;
+  withdrawalWalletNetwork: string;
+  withdrawalWalletAddress: string;
 }
 
 export function InvestorDashboardPage() {
@@ -59,6 +62,9 @@ export function InvestorDashboardPage() {
       city: p.city || '',
       stateRegion: p.state_region || '',
       postalCode: p.postal_code || '',
+      withdrawalWalletMethod: p.withdrawal_wallet_method || '',
+      withdrawalWalletNetwork: p.withdrawal_wallet_network || '',
+      withdrawalWalletAddress: p.withdrawal_wallet_address || '',
     });
   };
 
@@ -130,12 +136,12 @@ export function InvestorDashboardPage() {
       ) : (
         <div className="space-y-8 pb-14">
           {/* Welcome & Account Overview */}
-          <section className="bg-white border border-[#E5E8EE] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-1.5">
+          <section className="bg-white border border-[#E5E8EE] p-4 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6">
+            <div className="space-y-1.5 min-w-0">
               <div className="text-xs uppercase tracking-widest text-[#997837] font-semibold">
                 Shareholder Account Overview
               </div>
-              <h1 className="font-serif text-3xl font-semibold text-[#0B172A]">
+              <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#0B172A] break-words">
                 Welcome, {data.profile?.first_name} {data.profile?.last_name}
               </h1>
               <div className="text-xs text-[#4A5260] flex flex-wrap items-center gap-2">
@@ -144,7 +150,7 @@ export function InvestorDashboardPage() {
                   <strong className="font-mono text-[#0B172A] tabular-nums">{data.profile?.account_number}</strong>
                 </span>
                 <span>·</span>
-                <span>Residence: {data.profile?.country_of_residence}</span>
+                <span>Residence: {data.profile?.country_of_residence || '—'}</span>
                 <span>·</span>
                 <span>Unread Notifications: {data.metrics?.unreadNotificationsCount ?? 0}</span>
               </div>
@@ -272,7 +278,7 @@ export function InvestorDashboardPage() {
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E8EE] p-6">
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
               <div className="text-xs uppercase tracking-wider text-[#4A5260]">Withdrawable Balance</div>
               <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
                 {formatCurrency(availableBalance)}
@@ -280,16 +286,21 @@ export function InvestorDashboardPage() {
               <div className="text-xs text-[#146348] font-mono tabular-nums mt-1">
                 Dividends: {formatCurrency(data.metrics?.totalDividendsDistributed || 0)}
               </div>
+              {Number(data.metrics?.cashBalance || 0) > 0 && (
+                <div className="text-xs text-[#997837] font-mono tabular-nums mt-0.5">
+                  Cash Balance: {formatCurrency(data.metrics?.cashBalance || 0)}
+                </div>
+              )}
             </div>
           </section>
 
           {/* Investor Profile (Editable except Email) */}
-          <section className="bg-white border border-[#E5E8EE] p-6 space-y-5">
+          <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3.5">
               <div>
                 <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Investor Profile</h2>
                 <p className="text-xs text-[#4A5260] mt-0.5">
-                  Personal and residential details. Registered email is permanently locked.
+                  Personal details and saved withdrawal wallet. Registered email is permanently locked.
                 </p>
               </div>
               {!editingProfile ? (
@@ -358,7 +369,7 @@ export function InvestorDashboardPage() {
                 </div>
                 <div>
                   <dt className="text-[#4A5260]">Telephone</dt>
-                  <dd className="font-mono text-[#0B172A] tabular-nums mt-0.5">{data.profile?.telephone}</dd>
+                  <dd className="font-mono text-[#0B172A] tabular-nums mt-0.5">{data.profile?.telephone || '—'}</dd>
                 </div>
                 <div>
                   <dt className="text-[#4A5260]">Date of Birth</dt>
@@ -368,14 +379,36 @@ export function InvestorDashboardPage() {
                 </div>
                 <div>
                   <dt className="text-[#4A5260]">Country of Residence</dt>
-                  <dd className="text-[#0B172A] mt-0.5">{data.profile?.country_of_residence}</dd>
+                  <dd className="text-[#0B172A] mt-0.5">{data.profile?.country_of_residence || '—'}</dd>
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3 pt-3 border-t border-[#E5E8EE]">
                   <dt className="text-[#4A5260]">Residential Address</dt>
                   <dd className="text-[#0B172A] mt-0.5">
-                    {data.profile?.residential_address}, {data.profile?.city}, {data.profile?.state_region}{' '}
-                    {data.profile?.postal_code}
+                    {[
+                      data.profile?.residential_address,
+                      data.profile?.city,
+                      data.profile?.state_region,
+                      data.profile?.postal_code,
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || '—'}
                   </dd>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3 pt-3 border-t border-[#E5E8EE]">
+                  <dt className="text-[#4A5260]">Saved Withdrawal Wallet</dt>
+                  {data.profile?.withdrawal_wallet_address ? (
+                    <dd className="mt-1 space-y-0.5">
+                      <div className="font-semibold text-[#0B172A]">
+                        {data.profile.withdrawal_wallet_method || 'Crypto / Settlement Wallet'}
+                        {data.profile.withdrawal_wallet_network ? ` (${data.profile.withdrawal_wallet_network})` : ''}
+                      </div>
+                      <div className="font-mono text-[#0B172A] break-all">{data.profile.withdrawal_wallet_address}</div>
+                    </dd>
+                  ) : (
+                    <dd className="text-[#4A5260] mt-0.5">
+                      Not configured — click <strong>Edit Profile</strong> to save your receiving withdrawal wallet.
+                    </dd>
+                  )}
                 </div>
               </dl>
             ) : (
@@ -429,30 +462,27 @@ export function InvestorDashboardPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">Telephone *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">Telephone</label>
                       <input
                         type="text"
-                        required
                         value={profileDraft.telephone}
                         onChange={(e) => setProfileDraft({ ...profileDraft, telephone: e.target.value })}
                         className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">Date of Birth *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">Date of Birth</label>
                       <input
                         type="date"
-                        required
                         value={profileDraft.dateOfBirth}
                         onChange={(e) => setProfileDraft({ ...profileDraft, dateOfBirth: e.target.value })}
                         className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">Country of Residence *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">Country of Residence</label>
                       <input
                         type="text"
-                        required
                         value={profileDraft.countryOfResidence}
                         onChange={(e) => setProfileDraft({ ...profileDraft, countryOfResidence: e.target.value })}
                         className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
@@ -461,10 +491,9 @@ export function InvestorDashboardPage() {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-[#1C2026] mb-1">Residential Address *</label>
+                    <label className="block font-semibold text-[#1C2026] mb-1">Residential Address</label>
                     <input
                       type="text"
-                      required
                       value={profileDraft.residentialAddress}
                       onChange={(e) => setProfileDraft({ ...profileDraft, residentialAddress: e.target.value })}
                       className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
@@ -473,32 +502,81 @@ export function InvestorDashboardPage() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">City *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">City</label>
                       <input
                         type="text"
-                        required
                         value={profileDraft.city}
                         onChange={(e) => setProfileDraft({ ...profileDraft, city: e.target.value })}
                         className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">State / Region *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">State / Region</label>
                       <input
                         type="text"
-                        required
                         value={profileDraft.stateRegion}
                         onChange={(e) => setProfileDraft({ ...profileDraft, stateRegion: e.target.value })}
                         className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-[#1C2026] mb-1">Postal Code *</label>
+                      <label className="block font-semibold text-[#1C2026] mb-1">Postal Code</label>
                       <input
                         type="text"
-                        required
                         value={profileDraft.postalCode}
                         onChange={(e) => setProfileDraft({ ...profileDraft, postalCode: e.target.value })}
+                        className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#E5E8EE] space-y-3">
+                    <div>
+                      <div className="text-xs font-semibold text-[#0B172A]">Withdrawal Wallet Settings</div>
+                      <p className="text-[11px] text-[#4A5260] mt-0.5">
+                        Enter your public receiving wallet address so it appears automatically on the Withdraw Funds page. Never enter private keys or recovery seed phrases.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#1C2026] mb-1">Payout Method / Asset</label>
+                        <input
+                          type="text"
+                          list="withdrawal-wallet-method-options"
+                          value={profileDraft.withdrawalWalletMethod}
+                          onChange={(e) => setProfileDraft({ ...profileDraft, withdrawalWalletMethod: e.target.value })}
+                          placeholder="e.g. Tether (USDT) or Bitcoin (BTC)"
+                          className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
+                        />
+                        <datalist id="withdrawal-wallet-method-options">
+                          <option value="Bitcoin (BTC)" />
+                          <option value="Ethereum (ETH)" />
+                          <option value="Tether (USDT)" />
+                          <option value="USD Coin (USDC)" />
+                          <option value="Solana (SOL)" />
+                          <option value="Bank Wire Settlement" />
+                        </datalist>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#1C2026] mb-1">Network</label>
+                        <input
+                          type="text"
+                          value={profileDraft.withdrawalWalletNetwork}
+                          onChange={(e) => setProfileDraft({ ...profileDraft, withdrawalWalletNetwork: e.target.value })}
+                          placeholder="e.g. TRC20, ERC20, Bitcoin Mainnet"
+                          className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#1C2026] mb-1">Public Receiving Wallet Address / Account Ref</label>
+                      <input
+                        type="text"
+                        value={profileDraft.withdrawalWalletAddress}
+                        onChange={(e) => setProfileDraft({ ...profileDraft, withdrawalWalletAddress: e.target.value })}
+                        placeholder="Enter public receiving wallet address"
+                        autoComplete="off"
+                        spellCheck={false}
                         className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8] text-[#0B172A]"
                       />
                     </div>

@@ -13,6 +13,10 @@ export interface InvestorProfile {
   state_region: string | null;
   postal_code: string | null;
   kyc_status: 'not_submitted' | 'submitted' | 'under_review' | 'additional_info_required' | 'approved' | 'rejected';
+  cash_balance?: number;
+  withdrawal_wallet_method?: string | null;
+  withdrawal_wallet_network?: string | null;
+  withdrawal_wallet_address?: string | null;
   terms_accepted_at: string;
   privacy_accepted_at: string;
 }

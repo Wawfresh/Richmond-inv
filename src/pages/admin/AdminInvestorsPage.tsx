@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ExternalLink, Pencil, Search, X } from 'lucide-react';
+import { ExternalLink, Pencil, Search, Wallet, X } from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
 import { StatusBadge } from '../../components/StatusBadge';
+import { getPlanAmountBounds } from '../../components/RoiCalculator';
 import { ADMIN_NAV } from './AdminDashboardPage';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest } from '../../lib/api';
-import { formatCurrency, formatDateTime, formatNumber } from '../../lib/format';
+import { formatCurrency, formatDateTime, formatNumber, formatPlanDuration, formatRoi } from '../../lib/format';
 
 type ActionModalState =
   | {
@@ -42,8 +43,18 @@ interface EditInvestorForm {
   city: string;
   stateRegion: string;
   postalCode: string;
+  withdrawalWalletMethod: string;
+  withdrawalWalletNetwork: string;
+  withdrawalWalletAddress: string;
   kycStatus: 'not_submitted' | 'submitted' | 'under_review' | 'additional_info_required' | 'approved' | 'rejected';
   accountStatus: 'active' | 'suspended';
+}
+
+interface FundModalState {
+  id: number;
+  accountNumber: string;
+  fullName: string;
+  currentCashBalance: number;
 }
 
 export function AdminInvestorsPage() {
@@ -71,6 +82,17 @@ export function AdminInvestorsPage() {
 
   // Access investor dashboard state
   const [accessingId, setAccessingId] = useState<number | null>(null);
+
+  // Fund investor account modal state
+  const [fundModal, setFundModal] = useState<FundModalState | null>(null);
+  const [fundMode, setFundMode] = useState<'balance' | 'plan'>('balance');
+  const [fundOfferings, setFundOfferings] = useState<any[]>([]);
+  const [fundOfferingId, setFundOfferingId] = useState<string>('');
+  const [fundAmount, setFundAmount] = useState<string>('');
+  const [fundNotes, setFundNotes] = useState<string>('');
+  const [loadingFundOfferings, setLoadingFundOfferings] = useState(false);
+  const [submittingFund, setSubmittingFund] = useState(false);
+  const [fundError, setFundError] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -142,6 +164,9 @@ export function AdminInvestorsPage() {
         city: p?.city || '',
         stateRegion: p?.state_region || '',
         postalCode: p?.postal_code || '',
+        withdrawalWalletMethod: p?.withdrawal_wallet_method || '',
+        withdrawalWalletNetwork: p?.withdrawal_wallet_network || '',
+        withdrawalWalletAddress: p?.withdrawal_wallet_address || '',
         kycStatus: p?.kyc_status || 'not_submitted',
         accountStatus: u.account_status === 'suspended' ? 'suspended' : 'active',
       });
@@ -149,6 +174,88 @@ export function AdminInvestorsPage() {
       setError(err?.message || 'Unable to load investor details for editing.');
     } finally {
       setLoadingEditId(null);
+    }
+  };
+
+  const openFundModal = async (inv: {
+    id: number;
+    accountNumber: string;
+    fullName: string;
+    currentCashBalance: number;
+  }) => {
+    setError('');
+    setFundError('');
+    setFundMode('balance');
+    setFundAmount('');
+    setFundNotes('');
+    setFundModal(inv);
+    setLoadingFundOfferings(true);
+    try {
+      const res = await apiRequest<{ offerings: any[] }>('/api/admin/offerings');
+      const published = (res.offerings || []).filter((o: any) => o.status === 'published');
+      setFundOfferings(published);
+      if (published.length > 0) {
+        setFundOfferingId(String(published[0].id));
+      } else {
+        setFundOfferingId('');
+      }
+    } catch (err: any) {
+      setFundError(err?.message || 'Unable to load available investment plans.');
+    } finally {
+      setLoadingFundOfferings(false);
+    }
+  };
+
+  const handleFundSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fundModal) return;
+    setFundError('');
+    setFeedback('');
+
+    const numericAmount = Number(fundAmount.trim());
+    if (!fundAmount.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setFundError('Please enter a valid positive USD amount.');
+      return;
+    }
+    if (fundMode === 'plan' && !fundOfferingId) {
+      setFundError('Please select an available investment plan.');
+      return;
+    }
+
+    setSubmittingFund(true);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        mode: 'balance' | 'plan';
+        amount: number;
+        offeringTitle?: string;
+        reference: string;
+      }>(`/api/admin/investors/${fundModal.id}/fund`, {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: fundMode,
+          amount: numericAmount,
+          offeringId: fundMode === 'plan' ? Number(fundOfferingId) : undefined,
+          notes: fundNotes.trim(),
+        }),
+      });
+
+      setFeedback(
+        res.mode === 'plan'
+          ? `Funded ${formatCurrency(res.amount)} directly into ${res.offeringTitle} for ${fundModal.fullName} (${res.reference}).`
+          : `Credited ${formatCurrency(res.amount)} directly to dashboard balance for ${fundModal.fullName} (${res.reference}).`
+      );
+      const fundedId = fundModal.id;
+      setFundModal(null);
+      await loadData();
+      if (selectedDetail?.user?.id === fundedId) {
+        await inspectInvestor(fundedId);
+      }
+      window.dispatchEvent(new CustomEvent('richmond:admin-refresh'));
+    } catch (err: any) {
+      setFundError(err?.message || 'Unable to process account funding.');
+    } finally {
+      setSubmittingFund(false);
     }
   };
 
@@ -174,6 +281,9 @@ export function AdminInvestorsPage() {
           city: editForm.city,
           stateRegion: editForm.stateRegion,
           postalCode: editForm.postalCode,
+          withdrawalWalletMethod: editForm.withdrawalWalletMethod,
+          withdrawalWalletNetwork: editForm.withdrawalWalletNetwork,
+          withdrawalWalletAddress: editForm.withdrawalWalletAddress,
           kycStatus: editForm.kycStatus,
           accountStatus: editForm.accountStatus,
         }),
@@ -327,9 +437,14 @@ export function AdminInvestorsPage() {
                         <div className="font-medium text-[#0B172A]">
                           {inv.first_name} {inv.last_name}
                         </div>
-                        <div className="text-[#4A5260] font-mono">{inv.email}</div>
+                        <div className="text-[#4A5260] font-mono break-all">{inv.email}</div>
+                        {Number(inv.cash_balance || 0) > 0 && (
+                          <div className="text-[11px] font-mono text-[#146348] font-semibold mt-0.5 tabular-nums">
+                            Cash Balance: {formatCurrency(inv.cash_balance)}
+                          </div>
+                        )}
                       </td>
-                      <td className="py-3 pr-4">{inv.country_of_residence}</td>
+                      <td className="py-3 pr-4">{inv.country_of_residence || '—'}</td>
                       <td className="py-3 pr-4">
                         <StatusBadge status={inv.kyc_status} />
                       </td>
@@ -338,6 +453,21 @@ export function AdminInvestorsPage() {
                       </td>
                       <td className="py-3">
                         <div className="flex justify-end flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openFundModal({
+                                id: inv.id,
+                                accountNumber: inv.account_number,
+                                fullName: `${inv.first_name} ${inv.last_name}`.trim(),
+                                currentCashBalance: Number(inv.cash_balance || 0),
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#146348] text-white font-semibold hover:bg-[#197A58] cursor-pointer whitespace-nowrap"
+                          >
+                            <Wallet className="w-3 h-3" />
+                            <span>Fund Account</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => inspectInvestor(inv.id)}
@@ -503,8 +633,8 @@ export function AdminInvestorsPage() {
 
       {/* Inspect Investor File Modal */}
       {selectedDetail && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl bg-white border border-[#0B172A] p-6 space-y-5 my-auto max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white border border-[#0B172A] p-4 sm:p-6 space-y-5 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E5E8EE] pb-3">
               <div>
                 <div className="text-xs font-mono text-[#997837]">{selectedDetail.profile?.account_number}</div>
@@ -512,7 +642,22 @@ export function AdminInvestorsPage() {
                   {selectedDetail.profile?.first_name} {selectedDetail.profile?.last_name}
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openFundModal({
+                      id: selectedDetail.user.id,
+                      accountNumber: selectedDetail.profile?.account_number || '',
+                      fullName: `${selectedDetail.profile?.first_name || ''} ${selectedDetail.profile?.last_name || ''}`.trim(),
+                      currentCashBalance: Number(selectedDetail.profile?.cash_balance || 0),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#146348] text-xs font-semibold text-white hover:bg-[#197A58] cursor-pointer"
+                >
+                  <Wallet className="w-3 h-3" />
+                  <span>Fund Account</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => openEditModal(selectedDetail.user.id)}
@@ -556,16 +701,16 @@ export function AdminInvestorsPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs bg-[#FCFBF8] border border-[#E5E8EE] p-4">
               <div>
-                <strong>Email:</strong> {selectedDetail.user?.email}
+                <strong>Email:</strong> <span className="break-all">{selectedDetail.user?.email}</span>
               </div>
               <div>
-                <strong>Telephone:</strong> {selectedDetail.profile?.telephone}
+                <strong>Telephone:</strong> {selectedDetail.profile?.telephone || '—'}
               </div>
               <div>
                 <strong>Registered:</strong> {formatDateTime(selectedDetail.user?.created_at)}
               </div>
               <div>
-                <strong>Date of Birth:</strong> <span className="font-mono">{selectedDetail.profile?.date_of_birth}</span>
+                <strong>Date of Birth:</strong> <span className="font-mono">{selectedDetail.profile?.date_of_birth || '—'}</span>
               </div>
               <div>
                 <strong>KYC Status:</strong> <StatusBadge status={selectedDetail.profile?.kyc_status} />
@@ -573,10 +718,50 @@ export function AdminInvestorsPage() {
               <div>
                 <strong>Account Status:</strong> <StatusBadge status={selectedDetail.user?.account_status} />
               </div>
+              <div>
+                <strong>Dashboard Cash Balance:</strong>{' '}
+                <span className="font-mono font-semibold text-[#146348]">
+                  {formatCurrency(selectedDetail.summary?.cashBalance ?? selectedDetail.profile?.cash_balance ?? 0)}
+                </span>
+              </div>
+              <div>
+                <strong>Withdrawable Balance:</strong>{' '}
+                <span className="font-mono font-semibold text-[#0B172A]">
+                  {formatCurrency(selectedDetail.summary?.availableBalance || 0)}
+                </span>
+              </div>
+              <div>
+                <strong>Invested Capital:</strong>{' '}
+                <span className="font-mono font-semibold text-[#0B172A]">
+                  {formatCurrency(selectedDetail.summary?.totalInvestedCapital || 0)}
+                </span>
+              </div>
               <div className="sm:col-span-3">
-                <strong>Address:</strong> {selectedDetail.profile?.residential_address}, {selectedDetail.profile?.city},{' '}
-                {selectedDetail.profile?.state_region} {selectedDetail.profile?.postal_code},{' '}
-                {selectedDetail.profile?.country_of_residence}
+                <strong>Address:</strong>{' '}
+                {[
+                  selectedDetail.profile?.residential_address,
+                  selectedDetail.profile?.city,
+                  selectedDetail.profile?.state_region,
+                  selectedDetail.profile?.postal_code,
+                  selectedDetail.profile?.country_of_residence,
+                ]
+                  .filter(Boolean)
+                  .join(', ') || '—'}
+              </div>
+              <div className="sm:col-span-3 pt-2 border-t border-[#E5E8EE]">
+                <strong>Saved Withdrawal Wallet:</strong>{' '}
+                {selectedDetail.profile?.withdrawal_wallet_address ? (
+                  <span className="font-mono break-all text-[#0B172A]">
+                    {selectedDetail.profile?.withdrawal_wallet_method || 'Wallet'}
+                    {selectedDetail.profile?.withdrawal_wallet_network
+                      ? ` (${selectedDetail.profile.withdrawal_wallet_network})`
+                      : ''}
+                    {' — '}
+                    {selectedDetail.profile.withdrawal_wallet_address}
+                  </span>
+                ) : (
+                  <span className="text-[#4A5260]">Not configured by investor yet</span>
+                )}
               </div>
             </div>
 
@@ -630,8 +815,8 @@ export function AdminInvestorsPage() {
 
       {/* Edit Investor Details Modal */}
       {editForm && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-5 my-auto max-h-[92vh] overflow-y-auto shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-5 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <div>
                 <div className="text-xs font-mono text-[#C9A968]">{editForm.accountNumber}</div>
@@ -694,9 +879,8 @@ export function AdminInvestorsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">Telephone *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">Telephone</label>
                   <input
-                    required
                     value={editForm.telephone}
                     onChange={(e) => setEditForm({ ...editForm, telephone: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
@@ -706,19 +890,17 @@ export function AdminInvestorsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">Date of Birth *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">Date of Birth</label>
                   <input
                     type="date"
-                    required
                     value={editForm.dateOfBirth}
                     onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8] font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">Country of Residence *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">Country of Residence</label>
                   <input
-                    required
                     value={editForm.countryOfResidence}
                     onChange={(e) => setEditForm({ ...editForm, countryOfResidence: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
@@ -727,9 +909,8 @@ export function AdminInvestorsPage() {
               </div>
 
               <div>
-                <label className="block font-semibold text-[#D6DAE2] mb-1">Residential Address *</label>
+                <label className="block font-semibold text-[#D6DAE2] mb-1">Residential Address</label>
                 <input
-                  required
                   value={editForm.residentialAddress}
                   onChange={(e) => setEditForm({ ...editForm, residentialAddress: e.target.value })}
                   className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
@@ -738,27 +919,24 @@ export function AdminInvestorsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">City *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">City</label>
                   <input
-                    required
                     value={editForm.city}
                     onChange={(e) => setEditForm({ ...editForm, city: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">State / Region *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">State / Region</label>
                   <input
-                    required
                     value={editForm.stateRegion}
                     onChange={(e) => setEditForm({ ...editForm, stateRegion: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-[#D6DAE2] mb-1">Postal Code *</label>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">Postal Code</label>
                   <input
-                    required
                     value={editForm.postalCode}
                     onChange={(e) => setEditForm({ ...editForm, postalCode: e.target.value })}
                     className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
@@ -766,7 +944,42 @@ export function AdminInvestorsPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-[#1E365C]">
+              <div className="space-y-3 pt-2 border-t border-[#1E365C]">
+                <div className="text-[11px] uppercase tracking-wider text-[#C9A968] font-semibold">
+                  Saved Withdrawal Wallet
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-semibold text-[#D6DAE2] mb-1">Payout Method</label>
+                    <input
+                      value={editForm.withdrawalWalletMethod}
+                      onChange={(e) => setEditForm({ ...editForm, withdrawalWalletMethod: e.target.value })}
+                      placeholder="e.g., Tether (USDT) or Bitcoin (BTC)"
+                      className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#D6DAE2] mb-1">Settlement Network</label>
+                    <input
+                      value={editForm.withdrawalWalletNetwork}
+                      onChange={(e) => setEditForm({ ...editForm, withdrawalWalletNetwork: e.target.value })}
+                      placeholder="e.g., TRC20 / ERC20 / Bitcoin Mainnet"
+                      className="w-full px-3 py-2 font-mono border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#D6DAE2] mb-1">Withdrawal Wallet Address</label>
+                  <input
+                    value={editForm.withdrawalWalletAddress}
+                    onChange={(e) => setEditForm({ ...editForm, withdrawalWalletAddress: e.target.value })}
+                    placeholder="Public receiving wallet address or IBAN"
+                    className="w-full px-3 py-2 font-mono border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#1E365C]">
                 <div>
                   <label className="block font-semibold text-[#D6DAE2] mb-1">KYC Verification Status *</label>
                   <select
@@ -805,7 +1018,7 @@ export function AdminInvestorsPage() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#1E365C]">
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-[#1E365C]">
                 <button
                   type="button"
                   onClick={() => setEditForm(null)}
@@ -826,10 +1039,179 @@ export function AdminInvestorsPage() {
         </div>
       )}
 
+      {/* Fund Investor Account Modal */}
+      {fundModal && (
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-5 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
+              <div>
+                <div className="text-xs font-mono text-[#C9A968]">{fundModal.accountNumber}</div>
+                <h2 className="font-serif text-xl font-semibold text-[#FCFBF8]">
+                  Fund Investor Account — {fundModal.fullName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFundModal(null)}
+                className="text-[#A8B2C1] hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {fundError && (
+              <div className="p-3 border border-[#991B1B]/60 bg-[#991B1B]/20 text-xs text-[#FCA5A5]">
+                {fundError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setFundMode('balance')}
+                className={`px-3 py-2.5 font-semibold border cursor-pointer transition-colors ${
+                  fundMode === 'balance'
+                    ? 'bg-[#B5924C] text-[#060E1C] border-[#B5924C]'
+                    : 'bg-[#060E1C] text-[#D6DAE2] border-[#1E365C] hover:border-[#C9A968]'
+                }`}
+              >
+                Send to Dashboard Balance
+              </button>
+              <button
+                type="button"
+                onClick={() => setFundMode('plan')}
+                className={`px-3 py-2.5 font-semibold border cursor-pointer transition-colors ${
+                  fundMode === 'plan'
+                    ? 'bg-[#B5924C] text-[#060E1C] border-[#B5924C]'
+                    : 'bg-[#060E1C] text-[#D6DAE2] border-[#1E365C] hover:border-[#C9A968]'
+                }`}
+              >
+                Invest in Available Plan
+              </button>
+            </div>
+
+            <form onSubmit={handleFundSubmit} className="space-y-4 text-xs">
+              {fundMode === 'balance' ? (
+                <div className="p-3.5 border border-[#1E365C] bg-[#060E1C] text-[#C8D0DC] leading-relaxed">
+                  Credits funds directly to the investor&apos;s dashboard cash balance (current cash balance:{' '}
+                  <strong className="font-mono text-[#C9A968]">
+                    {formatCurrency(fundModal.currentCashBalance)}
+                  </strong>
+                  ). The investor can keep it, withdraw it, or use it to subscribe to any available plan.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="block font-semibold text-[#D6DAE2]">Select Available Plan *</label>
+                  {loadingFundOfferings ? (
+                    <div className="p-3 border border-[#1E365C] bg-[#060E1C] text-[#A8B2C1]">
+                      Loading published plans...
+                    </div>
+                  ) : fundOfferings.length === 0 ? (
+                    <div className="p-3 border border-[#991B1B]/50 bg-[#991B1B]/10 text-[#FCA5A5]">
+                      No published investment plans are currently available.
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        value={fundOfferingId}
+                        onChange={(e) => {
+                          setFundOfferingId(e.target.value);
+                          const plan = fundOfferings.find((o) => String(o.id) === e.target.value);
+                          if (plan) {
+                            setFundAmount(String(getPlanAmountBounds(plan).minAmount));
+                          }
+                        }}
+                        className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                      >
+                        {fundOfferings.map((plan) => {
+                          const bounds = getPlanAmountBounds(plan);
+                          return (
+                            <option key={plan.id} value={String(plan.id)}>
+                              {plan.title} — {formatRoi(plan.roi_percent)} ·{' '}
+                              {formatPlanDuration(
+                                plan.duration_months,
+                                plan.duration_days,
+                                plan.duration_hours,
+                                plan.duration_unit,
+                                plan.duration_value
+                              )}{' '}
+                              ({formatCurrency(bounds.minAmount, plan.currency)} –{' '}
+                              {formatCurrency(bounds.maxAmount, plan.currency)})
+                            </option>
+                          );
+                        })}
+                      </select>
+                      {(() => {
+                        const chosen = fundOfferings.find((o) => String(o.id) === fundOfferingId);
+                        if (!chosen) return null;
+                        const bounds = getPlanAmountBounds(chosen);
+                        return (
+                          <div className="text-[11px] text-[#A8B2C1] font-mono">
+                            Plan limits: {formatCurrency(bounds.minAmount, chosen.currency)} –{' '}
+                            {formatCurrency(bounds.maxAmount, chosen.currency)} · Available units:{' '}
+                            {formatNumber(chosen.available_quantity)}
+                          </div>
+                        );
+                      })()}
+                    </>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-[#D6DAE2] mb-1">Funding Amount (USD) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  placeholder="0.00"
+                  value={fundAmount}
+                  onChange={(e) => setFundAmount(e.target.value)}
+                  className="w-full px-3 py-2 font-mono border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#D6DAE2] mb-1">Administrative Note (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={fundNotes}
+                  onChange={(e) => setFundNotes(e.target.value)}
+                  placeholder="Optional reference or funding note..."
+                  className="w-full px-3 py-2 border border-[#1E365C] bg-[#060E1C] text-[#FCFBF8]"
+                />
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-[#1E365C]">
+                <button
+                  type="button"
+                  onClick={() => setFundModal(null)}
+                  className="px-4 py-2 border border-[#1E365C] text-[#D6DAE2] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingFund || (fundMode === 'plan' && fundOfferings.length === 0)}
+                  className="px-5 py-2 bg-[#146348] text-white hover:bg-[#197A58] font-bold uppercase tracking-wider cursor-pointer disabled:opacity-60"
+                >
+                  {submittingFund
+                    ? 'Processing...'
+                    : fundMode === 'plan'
+                    ? 'Allocate Plan Investment'
+                    : 'Credit Dashboard Balance'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Action Notes Modal */}
       {actionModal && (
-        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-6 space-y-4 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-[#060E1C]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#0B172A] text-[#FCFBF8] border border-[#1E365C] p-4 sm:p-6 space-y-4 my-auto max-h-[90dvh] overflow-y-auto shadow-2xl">
             <div className="flex items-center justify-between border-b border-[#1E365C] pb-3">
               <h2 className="font-serif text-lg font-semibold text-[#FCFBF8]">{actionModal.label}</h2>
               <button

@@ -221,6 +221,8 @@ investorRouter.get('/dashboard', async (req, res, next) => {
         totalInvestedCapital: withdrawalSummary.totalInvestedCapital,
         totalShareholdings,
         portfolioValuation: withdrawalSummary.portfolioValuation,
+        cashBalance: withdrawalSummary.cashBalance,
+        availableCashBalance: withdrawalSummary.availableCashBalance,
         pendingRequestsCount,
         completedInvestmentsCount,
         totalDividendsDistributed: withdrawalSummary.totalDividendsDistributed,
@@ -883,6 +885,195 @@ investorRouter.post('/deposits', depositUploadMiddleware, async (req, res, next)
     });
   } catch (err) {
     cleanupEvidence();
+    next(err);
+  }
+});
+
+investorRouter.post('/investments/from-balance', async (req, res, next) => {
+  try {
+    const schema = z.object({
+      offeringId: z.coerce.number().int().positive('Please select a valid investment plan.'),
+      amount: z.coerce.number().positive('Please enter a valid investment amount in USD.'),
+      termsConfirmed: z.boolean(),
+      investorNotes: z.string().trim().max(1000).optional().default(''),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid balance investment request.' });
+      return;
+    }
+
+    if (!parsed.data.termsConfirmed) {
+      res.status(400).json({ error: 'Please confirm that you have reviewed the investment plan terms.' });
+      return;
+    }
+
+    const db = getDb();
+    const userId = req.authUser!.id;
+
+    if (parsed.data.idempotencyKey) {
+      const existingReq = await db('investment_requests')
+        .where({ user_id: userId, idempotency_key: parsed.data.idempotencyKey })
+        .first();
+      if (existingReq) {
+        const alloc = await db('share_allocations').where({ investment_request_id: existingReq.id }).first();
+        const summary = await computeInvestorWithdrawableSummary(db, userId);
+        res.status(200).json({
+          ok: true,
+          deduplicated: true,
+          requestReference: existingReq.request_reference,
+          allocationReference: alloc?.allocation_reference || null,
+          amount: Number(existingReq.total_amount),
+          currency: existingReq.currency,
+          summary,
+        });
+        return;
+      }
+    }
+
+    const elig = await evaluateEligibility(userId, parsed.data.offeringId, { amount: parsed.data.amount });
+    if (!elig.found || !elig.offering) {
+      res.status(404).json({ error: 'Selected investment plan was not found.' });
+      return;
+    }
+    if (!elig.eligible) {
+      res.status(400).json({ error: elig.summary });
+      return;
+    }
+
+    const totalAmount = elig.effectiveAmount;
+    const unitPrice = Number(elig.offering.share_price);
+    const requestedQuantity = elig.effectiveQuantity;
+    const requestReference = generateReference('RINV-REQ');
+    const now = new Date();
+
+    let createdRequestId = 0;
+    let allocationSummary: { allocationRef: string; txRef: string; offeringTitle: string } | null = null;
+
+    try {
+      await db.transaction(async (trx) => {
+        const summary = await computeInvestorWithdrawableSummary(trx, userId);
+        if (summary.availableCashBalance + 0.001 < totalAmount) {
+          throw new Error(
+            `INSUFFICIENT_BALANCE: Available funded balance ($${summary.availableCashBalance.toLocaleString()}) is below the requested amount ($${totalAmount.toLocaleString()}).`
+          );
+        }
+
+        const nextCashBalance = Math.max(0, Number((summary.cashBalance - totalAmount).toFixed(2)));
+        const updatedProfile = await trx('investor_profiles')
+          .where({ user_id: userId })
+          .where('cash_balance', '>=', totalAmount)
+          .update({
+            cash_balance: nextCashBalance,
+            updated_at: now,
+          });
+
+        if (!updatedProfile) {
+          throw new Error('INSUFFICIENT_BALANCE: Concurrent balance update detected. Please verify your balance.');
+        }
+
+        const [reqId] = await trx('investment_requests').insert({
+          request_reference: requestReference,
+          user_id: userId,
+          offering_id: elig.offering.id,
+          requested_quantity: requestedQuantity,
+          unit_price: unitPrice,
+          total_amount: totalAmount,
+          currency: elig.offering.currency || 'USD',
+          status: 'approved',
+          eligibility_passed: true,
+          terms_confirmed: true,
+          investor_notes: parsed.data.investorNotes || 'Funded from dashboard cash balance',
+          admin_notes: 'Settled from investor funded cash balance',
+          reviewed_at: now,
+        });
+        createdRequestId = reqId;
+
+        await trx('investment_eligibility_records').insert({
+          investment_request_id: reqId,
+          user_id: userId,
+          offering_id: elig.offering.id,
+          kyc_verified: elig.kycVerified,
+          account_active: elig.accountActive,
+          quantity_within_limits: elig.quantityWithinLimits,
+          shares_available: elig.sharesAvailable,
+          eligible: true,
+          evaluation_summary: elig.summary,
+        });
+
+        await trx('portfolio_transactions').insert({
+          transaction_reference: generateReference('RINV-TX'),
+          user_id: userId,
+          offering_id: elig.offering.id,
+          investment_request_id: reqId,
+          transaction_type: 'balance_investment',
+          quantity: 0,
+          unit_price: 0,
+          amount: -totalAmount,
+          currency: elig.offering.currency || 'USD',
+          accounting_reference: requestReference,
+          description: `Invested from dashboard cash balance into ${elig.offering.title}`,
+          recorded_by: userId,
+          occurred_at: now,
+        });
+
+        const requestRow = await trx('investment_requests').where({ id: reqId }).first();
+        allocationSummary = await executeShareAllocationTx(trx, requestRow, null, userId);
+      });
+    } catch (txErr: any) {
+      if (txErr?.message?.startsWith('INSUFFICIENT_BALANCE:')) {
+        res.status(400).json({ error: txErr.message.replace('INSUFFICIENT_BALANCE:', '').trim() });
+        return;
+      }
+      throw txErr;
+    }
+
+    await createNotification({
+      userId,
+      category: 'investment_allocation',
+      title: `Plan Subscribed from Balance (${requestReference})`,
+      message: `Your investment of ${elig.offering.currency || 'USD'} ${totalAmount.toLocaleString()} into ${elig.offering.title} was settled from your dashboard balance (${allocationSummary!.allocationRef}).`,
+      relatedEntityType: 'investment_request',
+      relatedEntityId: createdRequestId,
+    });
+
+    await notifyAllAdmins(
+      'investment_allocation',
+      `Balance Plan Investment (${requestReference})`,
+      `Investor allocated ${elig.offering.currency || 'USD'} ${totalAmount.toLocaleString()} into ${elig.offering.title} from funded account balance.`,
+      'investment_request',
+      createdRequestId
+    );
+
+    await writeAuditLog({
+      actorUserId: userId,
+      action: 'investment.settled_from_balance',
+      entityType: 'investment_request',
+      entityId: createdRequestId,
+      newData: {
+        requestReference,
+        allocationRef: allocationSummary!.allocationRef,
+        offeringId: elig.offering.id,
+        offeringTitle: elig.offering.title,
+        totalAmount,
+      },
+      req,
+    });
+
+    const summary = await computeInvestorWithdrawableSummary(db, userId);
+    res.status(201).json({
+      ok: true,
+      requestReference,
+      allocationReference: allocationSummary!.allocationRef,
+      offeringTitle: elig.offering.title,
+      amount: totalAmount,
+      currency: elig.offering.currency || 'USD',
+      status: 'completed',
+      summary,
+    });
+  } catch (err) {
     next(err);
   }
 });
@@ -1965,6 +2156,71 @@ investorRouter.post('/account/change-request', async (req, res, next) => {
   }
 });
 
+investorRouter.put('/account/withdrawal-wallet', async (req, res, next) => {
+  try {
+    const schema = z.object({
+      withdrawalWalletMethod: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletNetwork: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletAddress: z.string().trim().max(255).optional().default(''),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid withdrawal wallet settings.' });
+      return;
+    }
+
+    if (containsForbiddenSecretMaterial(parsed.data.withdrawalWalletAddress)) {
+      res.status(400).json({
+        error: 'Security protection: never enter recovery phrases, private keys, or wallet passwords.',
+      });
+      return;
+    }
+
+    if (parsed.data.withdrawalWalletAddress && parsed.data.withdrawalWalletAddress.length < 8) {
+      res.status(400).json({
+        error: 'Withdrawal wallet address or payout reference must be at least 8 characters.',
+      });
+      return;
+    }
+
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const existingProfile = await db('investor_profiles').where({ user_id: userId }).first();
+    if (!existingProfile) {
+      res.status(404).json({ error: 'Investor profile not found.' });
+      return;
+    }
+
+    await db('investor_profiles').where({ user_id: userId }).update({
+      withdrawal_wallet_method: parsed.data.withdrawalWalletMethod || null,
+      withdrawal_wallet_network: parsed.data.withdrawalWalletNetwork || null,
+      withdrawal_wallet_address: parsed.data.withdrawalWalletAddress || null,
+      updated_at: new Date(),
+    });
+
+    const updatedProfile = await db('investor_profiles').where({ user_id: userId }).first();
+
+    await writeAuditLog({
+      actorUserId: userId,
+      action: 'investor.withdrawal_wallet_updated',
+      entityType: 'investor_profile',
+      entityId: existingProfile.id,
+      previousData: {
+        withdrawal_wallet_method: existingProfile.withdrawal_wallet_method,
+        withdrawal_wallet_network: existingProfile.withdrawal_wallet_network,
+        withdrawal_wallet_address: existingProfile.withdrawal_wallet_address,
+      },
+      newData: parsed.data,
+      req,
+    });
+
+    res.json({ ok: true, profile: updatedProfile });
+  } catch (err) {
+    next(err);
+  }
+});
+
 const changePassSchema = z
   .object({
     currentPassword: z.string().min(1),
@@ -2089,11 +2345,28 @@ investorRouter.put('/profile', async (req, res, next) => {
       city: z.string().trim().max(100).optional().default(''),
       stateRegion: z.string().trim().max(100).optional().default(''),
       postalCode: z.string().trim().max(40).optional().default(''),
+      withdrawalWalletMethod: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletNetwork: z.string().trim().max(80).optional().default(''),
+      withdrawalWalletAddress: z.string().trim().max(255).optional().default(''),
     });
 
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid profile update.' });
+      return;
+    }
+
+    if (containsForbiddenSecretMaterial(parsed.data.withdrawalWalletAddress)) {
+      res.status(400).json({
+        error: 'Security protection: never enter recovery phrases, private keys, or wallet passwords.',
+      });
+      return;
+    }
+
+    if (parsed.data.withdrawalWalletAddress && parsed.data.withdrawalWalletAddress.length < 8) {
+      res.status(400).json({
+        error: 'Withdrawal wallet address or payout reference must be at least 8 characters when provided.',
+      });
       return;
     }
 
@@ -2117,6 +2390,9 @@ investorRouter.put('/profile', async (req, res, next) => {
       city: parsed.data.city || emptyOptional,
       state_region: parsed.data.stateRegion || emptyOptional,
       postal_code: parsed.data.postalCode || emptyOptional,
+      withdrawal_wallet_method: parsed.data.withdrawalWalletMethod || null,
+      withdrawal_wallet_network: parsed.data.withdrawalWalletNetwork || null,
+      withdrawal_wallet_address: parsed.data.withdrawalWalletAddress || null,
       updated_at: new Date(),
     });
 
@@ -2147,12 +2423,25 @@ investorRouter.get('/withdrawals', async (req, res, next) => {
   try {
     const db = getDb();
     const userId = req.authUser!.id;
-    const [withdrawals, summary, payoutMethods] = await Promise.all([
+    const [withdrawals, summary, payoutMethods, profile] = await Promise.all([
       db('withdrawal_requests').where({ user_id: userId }).orderBy('created_at', 'desc'),
       computeInvestorWithdrawableSummary(db, userId),
       db('payment_methods').where({ is_enabled: true }).orderBy('sort_order', 'asc').orderBy('id', 'asc'),
+      db('investor_profiles')
+        .where({ user_id: userId })
+        .select('withdrawal_wallet_method', 'withdrawal_wallet_network', 'withdrawal_wallet_address')
+        .first(),
     ]);
-    res.json({ withdrawals, summary, payoutMethods });
+    res.json({
+      withdrawals,
+      summary,
+      payoutMethods,
+      savedWallet: {
+        method: profile?.withdrawal_wallet_method || '',
+        network: profile?.withdrawal_wallet_network || '',
+        address: profile?.withdrawal_wallet_address || '',
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -2172,6 +2461,13 @@ investorRouter.post('/withdrawals', async (req, res, next) => {
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid withdrawal request.' });
+      return;
+    }
+
+    if (containsForbiddenSecretMaterial(parsed.data.destinationAddress)) {
+      res.status(400).json({
+        error: 'Security protection: never enter recovery phrases, private keys, or wallet passwords.',
+      });
       return;
     }
 

@@ -43,10 +43,10 @@ export function CorporateLayout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex flex-col bg-[#F9F7F2] text-[#1C2026]">
       {/* Strict 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-40 bg-[#FCFBF8]/95 backdrop-blur border-b border-[#E5E8EE] no-print">
-        <div className="max-w-[1280px] mx-auto px-6 h-18 flex items-center justify-between gap-8">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3 sm:gap-8">
           <Link
             to="/"
-            className="font-serif text-xl font-semibold tracking-tight text-[#0B172A] whitespace-nowrap shrink-0"
+            className="font-serif text-lg sm:text-xl font-semibold tracking-tight text-[#0B172A] whitespace-nowrap shrink-0"
           >
             {companyName}
           </Link>
@@ -179,9 +179,9 @@ export function CorporateLayout({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="border-t border-[#1E365C] bg-[#060E1C]">
-          <div className="max-w-[1280px] mx-auto px-6 py-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs text-[#8E99AA]">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs text-[#8E99AA]">
             {regNote ? <p>{regNote}</p> : <span />}
-            <p className="whitespace-nowrap">© {new Date().getFullYear()} {legalName}</p>
+            <p>© {new Date().getFullYear()} {legalName}</p>
           </div>
         </div>
       </footer>

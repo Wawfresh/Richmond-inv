@@ -26,7 +26,7 @@ export function TelegramSupportFloat({ sidebarOffset = false }: { sidebarOffset?
   return (
     <div
       translate="no"
-      className={`notranslate no-print fixed bottom-4 left-4 sm:bottom-6 z-40 ${
+      className={`notranslate no-print fixed bottom-4 left-4 sm:bottom-6 z-30 max-w-[calc(100vw-2rem)] ${
         sidebarOffset ? 'lg:left-[276px]' : 'sm:left-6'
       }`}
     >
