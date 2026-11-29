@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronUp, Eye, EyeOff } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ChevronDown, ChevronUp, Eye, EyeOff, Share2 } from 'lucide-react';
 import { CorporateLayout } from '../../components/Layout';
 import { useAuth } from '../../context/AuthContext';
 import { apiRequest } from '../../lib/api';
@@ -110,6 +110,8 @@ export function LoginPage() {
 export function RegisterPage() {
   const { applyAuthSession, refreshSession } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialRef = (searchParams.get('ref') || '').trim();
   const [showOptional, setShowOptional] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -119,6 +121,7 @@ export function RegisterPage() {
     lastName: '',
     email: '',
     username: '',
+    referralCode: initialRef,
     telephone: '',
     dateOfBirth: '',
     countryOfResidence: '',
@@ -130,8 +133,45 @@ export function RegisterPage() {
     passwordConfirmation: '',
     acceptTerms: false,
   });
+  const [referrerInfo, setReferrerInfo] = useState<{
+    valid: boolean;
+    enabled: boolean;
+    referralCode?: string;
+    referrerDisplay?: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const queryRef = (searchParams.get('ref') || '').trim();
+    if (queryRef) {
+      setForm((prev) => (prev.referralCode ? prev : { ...prev, referralCode: queryRef }));
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const code = form.referralCode.trim();
+    if (!code || code.length < 3) {
+      setReferrerInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      apiRequest<{ valid: boolean; enabled: boolean; referralCode?: string; referrerDisplay?: string }>(
+        `/api/public/referral/${encodeURIComponent(code)}`
+      )
+        .then((res) => {
+          if (!cancelled) setReferrerInfo(res);
+        })
+        .catch(() => {
+          if (!cancelled) setReferrerInfo(null);
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [form.referralCode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,6 +205,16 @@ export function RegisterPage() {
           </div>
 
           {error && <div className="p-3 border border-[#991B1B]/30 bg-[#991B1B]/5 text-xs text-[#991B1B]">{error}</div>}
+
+          {referrerInfo?.valid && (
+            <div className="p-3 border border-[#146348]/30 bg-[#146348]/5 text-xs text-[#146348] flex items-center gap-2">
+              <Share2 className="w-4 h-4 shrink-0" />
+              <span>
+                Referred by <strong>{referrerInfo.referrerDisplay}</strong>{' '}
+                <span className="font-mono">({referrerInfo.referralCode})</span>
+              </span>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Required Account Information */}
@@ -270,6 +320,27 @@ export function RegisterPage() {
                   </button>
                 </div>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#1C2026] mb-1.5">
+                Referral Code <span className="font-normal text-[#8E99AA]">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                maxLength={48}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                placeholder="Enter referral code if invited by an investor"
+                value={form.referralCode}
+                onChange={(e) => setForm({ ...form, referralCode: e.target.value })}
+                className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D6DAE2] bg-[#FCFBF8] focus:outline-none focus:border-[#0B172A]"
+              />
+              {form.referralCode.trim().length >= 3 && referrerInfo && !referrerInfo.valid && (
+                <p className="text-[11px] text-[#997837] mt-1">
+                  Referral code not matched to an active investor account. You can leave this blank or check the code.
+                </p>
+              )}
             </div>
 
             {/* Optional Additional Profile Details */}

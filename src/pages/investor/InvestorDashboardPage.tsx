@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowUpRight, FileText, Lock, Pencil, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, ArrowUpRight, Check, Copy, FileText, Lock, Pencil, Share2, ShieldCheck, X } from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
 import { formatKycStatusLabel, StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -14,6 +14,7 @@ export const INVESTOR_NAV = [
   { to: '/portal/orders', label: 'Orders & Payments' },
   { to: '/portal/portfolio', label: 'Portfolio & Dividends' },
   { to: '/portal/withdraw', label: 'Withdraw Funds' },
+  { to: '/portal/referrals', label: 'Referrals & Commissions' },
   { to: '/portal/kyc', label: 'KYC Verification' },
   { to: '/portal/account', label: 'Account & Profile' },
 ];
@@ -48,6 +49,7 @@ export function InvestorDashboardPage() {
   const [profileError, setProfileError] = useState('');
   const [downloadingStatement, setDownloadingStatement] = useState(false);
   const [statementError, setStatementError] = useState('');
+  const [copiedRefLink, setCopiedRefLink] = useState(false);
 
   const syncProfileDraft = (p: any) => {
     if (!p) return;
@@ -293,6 +295,90 @@ export function InvestorDashboardPage() {
               )}
             </div>
           </section>
+
+          {/* Referral Link & 3-Tier Commissions Card */}
+          {(() => {
+            const refCode = data?.referralSummary?.referralCode || data?.profile?.referral_code || '';
+            const refLink =
+              refCode && typeof window !== 'undefined'
+                ? `${window.location.origin}/register?ref=${encodeURIComponent(refCode)}`
+                : '';
+            const rSettings = data?.referralSettings || {
+              enabled: true,
+              tier1Percent: 5,
+              tier2Percent: 3,
+              tier3Percent: 1,
+            };
+            const handleCopyRefLink = async () => {
+              if (!refLink) return;
+              try {
+                await navigator.clipboard.writeText(refLink);
+                setCopiedRefLink(true);
+                setTimeout(() => setCopiedRefLink(false), 2200);
+              } catch {
+                // Ignore clipboard denial
+              }
+            };
+            return (
+              <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3.5">
+                  <div className="flex items-start gap-2.5">
+                    <Share2 className="w-5 h-5 text-[#997837] shrink-0 mt-0.5" />
+                    <div>
+                      <h2 className="font-serif text-xl font-semibold text-[#0B172A]">
+                        Referral Link &amp; 3-Tier Commissions
+                      </h2>
+                      <p className="text-xs text-[#4A5260] mt-0.5">
+                        Earn Tier 1 ({Number(rSettings.tier1Percent)}%), Tier 2 ({Number(rSettings.tier2Percent)}%),
+                        and Tier 3 ({Number(rSettings.tier3Percent)}%) commissions on referred investors&apos;
+                        investments.
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/portal/referrals"
+                    className="px-3.5 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#0B172A] hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    View Network &amp; Commissions
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                  <div className="lg:col-span-8 flex flex-col sm:flex-row gap-2">
+                    <div className="flex-1 px-3 py-2.5 border border-[#D6DAE2] bg-[#FCFBF8] font-mono text-xs text-[#0B172A] break-all">
+                      {refLink || 'Generating referral link...'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyRefLink}
+                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedRefLink ? (
+                        <Check className="w-3.5 h-3.5 text-[#C9A968]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedRefLink ? 'Copied' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+                  <div className="lg:col-span-4 grid grid-cols-2 gap-3 text-xs bg-[#FCFBF8] border border-[#E5E8EE] p-3">
+                    <div>
+                      <div className="text-[#4A5260]">Direct Referrals</div>
+                      <div className="font-mono font-semibold text-[#0B172A] text-sm mt-0.5">
+                        {data?.referralSummary?.directReferralsCount ?? 0}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[#4A5260]">Referral Earned</div>
+                      <div className="font-mono font-semibold text-[#146348] text-sm mt-0.5 tabular-nums">
+                        {formatCurrency(data?.referralSummary?.totalEarned || 0)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Investor Profile (Editable except Email) */}
           <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-5">

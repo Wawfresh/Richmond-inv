@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { generateReference } from './crypto.ts';
+import { distributeReferralCommissionsTx } from './referrals.ts';
 
 export type CryptoProcessingMode = 'manual' | 'automatic';
 export type MethodProcessingMode = 'inherit' | 'manual' | 'automatic';
@@ -200,5 +201,16 @@ export async function executeShareAllocationTx(
     updated_at: now,
   });
 
-  return { allocationRef, txRef, offeringTitle: offering.title };
+  const referralRewards = await distributeReferralCommissionsTx(trx, {
+    investorUserId: requestRow.user_id,
+    investmentRequestId: requestRow.id,
+    offeringId: requestRow.offering_id,
+    offeringTitle: offering.title,
+    requestReference: requestRow.request_reference,
+    investmentAmount: Number(requestRow.total_amount),
+    currency: requestRow.currency || 'USD',
+    actorUserId,
+  });
+
+  return { allocationRef, txRef, offeringTitle: offering.title, referralRewards };
 }

@@ -763,6 +763,37 @@ export function AdminInvestorsPage() {
                   <span className="text-[#4A5260]">Not configured by investor yet</span>
                 )}
               </div>
+              <div className="sm:col-span-3 pt-2 border-t border-[#E5E8EE] grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <strong>Referral Code:</strong>{' '}
+                  <span className="font-mono text-[#997837] font-semibold">
+                    {selectedDetail.referralStats?.referralCode || selectedDetail.profile?.referral_code || '—'}
+                  </span>
+                </div>
+                <div>
+                  <strong>Direct Referrals:</strong>{' '}
+                  <span className="font-mono font-semibold text-[#0B172A]">
+                    {selectedDetail.referralStats?.directReferralsCount ?? 0}
+                  </span>{' '}
+                  · <strong>Earned:</strong>{' '}
+                  <span className="font-mono font-semibold text-[#146348]">
+                    {formatCurrency(selectedDetail.referralStats?.totalCommissionsEarned || 0)}
+                  </span>
+                </div>
+                <div>
+                  <strong>Referred By:</strong>{' '}
+                  {selectedDetail.referralStats?.referredBy ? (
+                    <span className="font-mono">
+                      {selectedDetail.referralStats.referredBy.name} (
+                      {selectedDetail.referralStats.referredBy.referralCode ||
+                        selectedDetail.referralStats.referredBy.accountNumber}
+                      )
+                    </span>
+                  ) : (
+                    <span className="text-[#4A5260]">Direct Signup</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="space-y-2">

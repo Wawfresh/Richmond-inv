@@ -5,6 +5,7 @@ import { generateReference } from '../lib/crypto.ts';
 import { notifyAllAdmins } from '../lib/notifications.ts';
 import { resolveSafeStoragePath, sendSafePrivateFile } from '../lib/uploads.ts';
 import { generateProjectOverviewPdf } from '../lib/pdfStatements.ts';
+import { getReferralSettings, resolveReferrerByCode } from '../lib/referrals.ts';
 
 export const publicRouter = Router();
 
@@ -55,6 +56,30 @@ publicRouter.get('/bootstrap', async (_req, res, next) => {
       );
 
     res.json({ settings, announcements, faqs, offerings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+publicRouter.get('/referral/:code', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const [settings, referrer] = await Promise.all([
+      getReferralSettings(db),
+      resolveReferrerByCode(db, String(req.params.code || '')),
+    ]);
+    if (!referrer) {
+      res.json({ valid: false, enabled: settings.enabled });
+      return;
+    }
+    const lastInitial = referrer.lastName ? `${referrer.lastName.charAt(0).toUpperCase()}.` : '';
+    const referrerDisplay = `${referrer.firstName} ${lastInitial}`.trim() || referrer.accountNumber;
+    res.json({
+      valid: true,
+      enabled: settings.enabled,
+      referralCode: referrer.referralCode,
+      referrerDisplay,
+    });
   } catch (err) {
     next(err);
   }

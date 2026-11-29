@@ -27,6 +27,7 @@ export const ADMIN_NAV = [
   { to: '/admin/withdrawals', label: 'Withdrawal Requests', badgeKey: 'pendingWithdrawalsCount' },
   { to: '/admin/offerings', label: 'Investment Plans', badgeKey: undefined },
   { to: '/admin/portfolios', label: 'Portfolios & Dividends', badgeKey: 'activePortfoliosCount' },
+  { to: '/admin/referrals', label: 'Referral Program', badgeKey: undefined },
   { to: '/admin/kyc', label: 'KYC Verifications', badgeKey: 'pendingKycSubmissions' },
   { to: '/admin/newsletter', label: 'Newsletter & Emails', badgeKey: undefined },
   { to: '/admin/cms', label: 'Content & CMS Setup', badgeKey: undefined },

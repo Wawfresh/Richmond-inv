@@ -14,6 +14,8 @@ export interface InvestorProfile {
   postal_code: string | null;
   kyc_status: 'not_submitted' | 'submitted' | 'under_review' | 'additional_info_required' | 'approved' | 'rejected';
   cash_balance?: number;
+  referral_code?: string | null;
+  referred_by_user_id?: number | null;
   withdrawal_wallet_method?: string | null;
   withdrawal_wallet_network?: string | null;
   withdrawal_wallet_address?: string | null;

@@ -300,6 +300,13 @@ export function AdminCmsPage() {
 export function AdminSettingsPage() {
   const [settings, setSettings] = useState<any[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [referralForm, setReferralForm] = useState({
+    enabled: true,
+    tier1Percent: '5',
+    tier2Percent: '3',
+    tier3Percent: '1',
+  });
+  const [savingReferral, setSavingReferral] = useState(false);
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [newAdmin, setNewAdmin] = useState({ email: '', password: '', roleSlug: 'compliance_officer' });
@@ -307,13 +314,24 @@ export function AdminSettingsPage() {
   const [error, setError] = useState('');
 
   const loadSettings = async () => {
-    const res = await apiRequest<any>('/api/admin/settings');
+    const [res, refRes] = await Promise.all([
+      apiRequest<any>('/api/admin/settings'),
+      apiRequest<any>('/api/admin/referral-settings').catch(() => null),
+    ]);
     setSettings(res.settings || []);
     setAdminUsers(res.adminUsers || []);
     setRoles(res.roles || []);
     const map: Record<string, string> = {};
     for (const s of res.settings || []) map[s.setting_key] = s.setting_value;
     setValues(map);
+    if (refRes?.settings) {
+      setReferralForm({
+        enabled: refRes.settings.enabled !== false,
+        tier1Percent: String(refRes.settings.tier1Percent ?? 5),
+        tier2Percent: String(refRes.settings.tier2Percent ?? 3),
+        tier3Percent: String(refRes.settings.tier3Percent ?? 1),
+      });
+    }
   };
 
   useEffect(() => {
@@ -324,10 +342,43 @@ export function AdminSettingsPage() {
     e.preventDefault();
     setError('');
     setFeedback('');
-    const updates = Object.entries(values).map(([settingKey, settingValue]) => ({ settingKey, settingValue }));
+    const updates = Object.entries(values)
+      .filter(([settingKey]) => !settingKey.startsWith('referral_'))
+      .map(([settingKey, settingValue]) => ({ settingKey, settingValue }));
     await apiRequest('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ updates }) });
     setFeedback('System settings saved.');
     await loadSettings();
+  };
+
+  const saveReferralSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setFeedback('');
+    const t1 = Number(referralForm.tier1Percent);
+    const t2 = Number(referralForm.tier2Percent);
+    const t3 = Number(referralForm.tier3Percent);
+    if ([t1, t2, t3].some((v) => !Number.isFinite(v) || v < 0 || v > 100) || t1 + t2 + t3 > 100) {
+      setError('Each referral tier must be 0–100% and combined rates cannot exceed 100%.');
+      return;
+    }
+    setSavingReferral(true);
+    try {
+      await apiRequest('/api/admin/referral-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: referralForm.enabled,
+          tier1Percent: t1,
+          tier2Percent: t2,
+          tier3Percent: t3,
+        }),
+      });
+      setFeedback('3-tier referral commission settings saved.');
+      await loadSettings();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to save referral settings.');
+    } finally {
+      setSavingReferral(false);
+    }
   };
 
   const createAdminUser = async (e: React.FormEvent) => {
@@ -357,24 +408,98 @@ export function AdminSettingsPage() {
         {error && <div className="p-3 border border-[#991B1B]/30 bg-[#991B1B]/5 text-xs text-[#991B1B]">{error}</div>}
         {feedback && <div className="p-3 border border-[#146348]/30 bg-[#146348]/5 text-xs text-[#146348]">{feedback}</div>}
 
+        <form onSubmit={saveReferralSettings} className="bg-white border border-[#E5E8EE] p-6 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3">
+            <div>
+              <h2 className="font-serif text-xl font-semibold text-[#0B172A]">3-Tier Referral Commissions</h2>
+              <p className="text-[#4A5260] mt-0.5">
+                Set percentage commissions paid automatically to Tier 1, Tier 2, and Tier 3 referrers when investments
+                are allocated.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 font-semibold text-[#0B172A] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={referralForm.enabled}
+                onChange={(e) => setReferralForm({ ...referralForm, enabled: e.target.checked })}
+              />
+              <span>{referralForm.enabled ? 'Enabled' : 'Paused'}</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block font-semibold text-[#0B172A] mb-1">Tier 1 Commission (%)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                required
+                value={referralForm.tier1Percent}
+                onChange={(e) => setReferralForm({ ...referralForm, tier1Percent: e.target.value })}
+                className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#0B172A] mb-1">Tier 2 Commission (%)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                required
+                value={referralForm.tier2Percent}
+                onChange={(e) => setReferralForm({ ...referralForm, tier2Percent: e.target.value })}
+                className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-[#0B172A] mb-1">Tier 3 Commission (%)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                required
+                value={referralForm.tier3Percent}
+                onChange={(e) => setReferralForm({ ...referralForm, tier3Percent: e.target.value })}
+                className="w-full px-3 py-2 font-mono border border-[#D6DAE2] bg-[#FCFBF8]"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            disabled={savingReferral}
+            className="px-5 py-2.5 bg-[#0B172A] text-white font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {savingReferral ? 'Saving...' : 'Save Referral Commission Rates'}
+          </button>
+        </form>
+
         <form onSubmit={saveSettings} className="bg-white border border-[#E5E8EE] p-6 space-y-4 text-xs">
           <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Platform Configuration</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {settings.map((s) => (
-              <div key={s.setting_key}>
-                <label className="block font-semibold text-[#0B172A] mb-1">
-                  {s.setting_key} <span className="font-normal text-[#4A5260]">({s.group_name})</span>
-                </label>
-                <input
-                  type={s.value_type === 'secret' || s.setting_key === 'smtp_pass' ? 'password' : 'text'}
-                  value={values[s.setting_key] ?? ''}
-                  placeholder={s.value_type === 'secret' || s.setting_key === 'smtp_pass' ? 'Leave blank to keep saved password' : undefined}
-                  onChange={(e) => setValues({ ...values, [s.setting_key]: e.target.value })}
-                  className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8]"
-                />
-                {s.description && <div className="text-[11px] text-[#4A5260] mt-0.5">{s.description}</div>}
-              </div>
-            ))}
+            {settings
+              .filter((s) => !String(s.setting_key || '').startsWith('referral_'))
+              .map((s) => (
+                <div key={s.setting_key}>
+                  <label className="block font-semibold text-[#0B172A] mb-1">
+                    {s.setting_key} <span className="font-normal text-[#4A5260]">({s.group_name})</span>
+                  </label>
+                  <input
+                    type={s.value_type === 'secret' || s.setting_key === 'smtp_pass' ? 'password' : 'text'}
+                    value={values[s.setting_key] ?? ''}
+                    placeholder={
+                      s.value_type === 'secret' || s.setting_key === 'smtp_pass'
+                        ? 'Leave blank to keep saved password'
+                        : undefined
+                    }
+                    onChange={(e) => setValues({ ...values, [s.setting_key]: e.target.value })}
+                    className="w-full px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8]"
+                  />
+                  {s.description && <div className="text-[11px] text-[#4A5260] mt-0.5">{s.description}</div>}
+                </div>
+              ))}
           </div>
           <button type="submit" className="px-5 py-2.5 bg-[#0B172A] text-white font-semibold">
             Save All Settings

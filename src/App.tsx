@@ -15,6 +15,7 @@ import { InvestorPaymentPage } from './pages/investor/InvestorPaymentPage';
 import { InvestorKycPage } from './pages/investor/InvestorKycPage';
 import { InvestorPortfolioPage } from './pages/investor/InvestorPortfolioPage';
 import { InvestorWithdrawPage } from './pages/investor/InvestorWithdrawPage';
+import { InvestorReferralsPage } from './pages/investor/InvestorReferralsPage';
 import { InvestorAccountPage } from './pages/investor/InvestorAccountPage';
 
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
@@ -25,6 +26,7 @@ import { AdminOfferingsPage } from './pages/admin/AdminOfferingsPage';
 import { AdminOrdersPaymentsPage } from './pages/admin/AdminOrdersPaymentsPage';
 import { AdminWithdrawalsPage } from './pages/admin/AdminWithdrawalsPage';
 import { AdminPortfolioDividendsPage } from './pages/admin/AdminPortfolioDividendsPage';
+import { AdminReferralsPage } from './pages/admin/AdminReferralsPage';
 import { AdminNewsletterPage } from './pages/admin/AdminNewsletterPage';
 import { AdminCmsPage, AdminReportsPage, AdminSettingsPage } from './pages/admin/AdminCmsSettingsReportsPage';
 
@@ -162,6 +164,14 @@ export default function App() {
               }
             />
             <Route
+              path="/portal/referrals"
+              element={
+                <RequireInvestorRoute>
+                  <InvestorReferralsPage />
+                </RequireInvestorRoute>
+              }
+            />
+            <Route
               path="/portal/account"
               element={
                 <RequireInvestorRoute>
@@ -225,6 +235,14 @@ export default function App() {
               element={
                 <RequireAdminRoute>
                   <AdminPortfolioDividendsPage />
+                </RequireAdminRoute>
+              }
+            />
+            <Route
+              path="/admin/referrals"
+              element={
+                <RequireAdminRoute>
+                  <AdminReferralsPage />
                 </RequireAdminRoute>
               }
             />

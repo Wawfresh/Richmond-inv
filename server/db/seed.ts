@@ -103,6 +103,10 @@ export async function runBootstrapSeed(): Promise<void> {
     { setting_key: 'crypto_auto_allocate_shares', setting_value: 'true', value_type: 'boolean', group_name: 'payments', description: 'Automatically allocate shares upon automatic payment confirmation', is_public: false },
     { setting_key: 'crypto_auto_require_full_amount', setting_value: 'true', value_type: 'boolean', group_name: 'payments', description: 'Require remitted amount to cover requested investment amount for automatic processing', is_public: false },
     { setting_key: 'crypto_auto_min_txid_length', setting_value: '16', value_type: 'number', group_name: 'payments', description: 'Minimum blockchain TXID character length for automatic processing', is_public: false },
+    { setting_key: 'referral_program_enabled', setting_value: 'true', value_type: 'boolean', group_name: 'referral', description: 'Enable 3-tier referral links and automatic commission payouts', is_public: true },
+    { setting_key: 'referral_tier_1_percent', setting_value: '5', value_type: 'number', group_name: 'referral', description: 'Tier 1 direct referral commission percentage (%)', is_public: true },
+    { setting_key: 'referral_tier_2_percent', setting_value: '3', value_type: 'number', group_name: 'referral', description: 'Tier 2 second-level referral commission percentage (%)', is_public: true },
+    { setting_key: 'referral_tier_3_percent', setting_value: '1', value_type: 'number', group_name: 'referral', description: 'Tier 3 third-level referral commission percentage (%)', is_public: true },
   ];
 
   for (const s of settingSeeds) {

@@ -29,6 +29,7 @@ import {
   validatePublicWalletAddress,
 } from '../lib/walletVerification.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
+import { ensureInvestorReferralCode, getReferralSettings } from '../lib/referrals.ts';
 import { generatePortfolioStatementPdf } from '../lib/pdfStatements.ts';
 import { requireInvestor } from '../middleware/auth.ts';
 
@@ -213,10 +214,24 @@ investorRouter.get('/dashboard', async (req, res, next) => {
     const pendingRequestsCount = requests.filter((r: any) => pendingStatuses.has(r.status)).length;
     const completedInvestmentsCount = requests.filter((r: any) => r.status === 'completed').length;
 
+    const referralCode = profile ? await ensureInvestorReferralCode(db, userId) : '';
+    const updatedProfile = profile ? { ...profile, referral_code: referralCode } : profile;
+    const [referralSettings, referralEarnedRow, directRefRow] = await Promise.all([
+      getReferralSettings(db),
+      db('referral_commissions').where({ beneficiary_user_id: userId }).sum('commission_amount as total').first(),
+      db('investor_profiles').where({ referred_by_user_id: userId }).count('id as count').first(),
+    ]);
+
     res.json({
       email: userRow?.email || req.authUser!.email,
       accountStatus: userRow?.account_status || 'active',
-      profile,
+      profile: updatedProfile,
+      referralSettings,
+      referralSummary: {
+        referralCode,
+        totalEarned: Number(referralEarnedRow?.total || 0),
+        directReferralsCount: Number(directRefRow?.count || 0),
+      },
       metrics: {
         totalInvestedCapital: withdrawalSummary.totalInvestedCapital,
         totalShareholdings,
@@ -2076,7 +2091,12 @@ investorRouter.get('/account', async (req, res, next) => {
       .where({ id: userId })
       .select('id', 'email', 'username', 'account_status', 'last_login_at', 'created_at')
       .first();
-    const profile = await db('investor_profiles').where({ user_id: userId }).first();
+    let profile = await db('investor_profiles').where({ user_id: userId }).first();
+    if (profile && !profile.referral_code) {
+      await ensureInvestorReferralCode(db, userId);
+      profile = await db('investor_profiles').where({ user_id: userId }).first();
+    }
+    const referralSettings = await getReferralSettings(db);
     const changeRequests = await db('profile_change_requests')
       .where({ user_id: userId })
       .orderBy('created_at', 'desc');
@@ -2085,7 +2105,7 @@ investorRouter.get('/account', async (req, res, next) => {
       .orderBy('created_at', 'desc')
       .limit(50);
 
-    res.json({ user, profile, changeRequests, notifications });
+    res.json({ user, profile, referralSettings, changeRequests, notifications });
   } catch (err) {
     next(err);
   }
@@ -2601,6 +2621,160 @@ investorRouter.post('/notifications/read-all', async (req, res, next) => {
       .where({ user_id: req.authUser!.id, is_read: false })
       .update({ is_read: true, read_at: new Date() });
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+investorRouter.get('/referrals', async (req, res, next) => {
+  try {
+    const db = getDb();
+    const userId = req.authUser!.id;
+    const referralCode = await ensureInvestorReferralCode(db, userId);
+    const [profile, referralSettings, commissionsRaw] = await Promise.all([
+      db('investor_profiles').where({ user_id: userId }).first(),
+      getReferralSettings(db),
+      db('referral_commissions')
+        .join('users', 'referral_commissions.source_user_id', 'users.id')
+        .join('investor_profiles', 'referral_commissions.source_user_id', 'investor_profiles.user_id')
+        .leftJoin('share_offerings', 'referral_commissions.offering_id', 'share_offerings.id')
+        .where('referral_commissions.beneficiary_user_id', userId)
+        .orderBy('referral_commissions.created_at', 'desc')
+        .select(
+          'referral_commissions.*',
+          'users.username as source_username',
+          'investor_profiles.first_name as source_first_name',
+          'investor_profiles.last_name as source_last_name',
+          'investor_profiles.account_number as source_account_number',
+          'share_offerings.title as offering_title'
+        ),
+    ]);
+
+    let referrer: { name: string; accountNumber: string; referralCode: string } | null = null;
+    if (profile?.referred_by_user_id) {
+      const refProfile = await db('investor_profiles')
+        .where({ user_id: profile.referred_by_user_id })
+        .select('first_name', 'last_name', 'account_number', 'referral_code')
+        .first();
+      if (refProfile) {
+        const lastInit = refProfile.last_name ? `${String(refProfile.last_name).charAt(0).toUpperCase()}.` : '';
+        referrer = {
+          name: `${refProfile.first_name || ''} ${lastInit}`.trim() || refProfile.account_number,
+          accountNumber: refProfile.account_number,
+          referralCode: refProfile.referral_code || '',
+        };
+      }
+    }
+
+    const fetchDownline = async (parentIds: number[]) => {
+      if (parentIds.length === 0) return [];
+      return db('investor_profiles')
+        .join('users', 'investor_profiles.user_id', 'users.id')
+        .whereIn('investor_profiles.referred_by_user_id', parentIds)
+        .where('users.account_type', 'investor')
+        .orderBy('users.created_at', 'desc')
+        .select(
+          'users.id as user_id',
+          'users.username',
+          'users.account_status',
+          'users.created_at as joined_at',
+          'investor_profiles.first_name',
+          'investor_profiles.last_name',
+          'investor_profiles.account_number',
+          'investor_profiles.referred_by_user_id'
+        );
+    };
+
+    const tier1Rows = await fetchDownline([userId]);
+    const tier1Ids = tier1Rows.map((r: any) => Number(r.user_id));
+    const tier2Rows = await fetchDownline(tier1Ids);
+    const tier2Ids = tier2Rows.map((r: any) => Number(r.user_id));
+    const tier3Rows = await fetchDownline(tier2Ids);
+
+    const allDownlineIds = [...tier1Ids, ...tier2Ids, ...tier3Rows.map((r: any) => Number(r.user_id))];
+    const investedByUser = new Map<number, number>();
+    if (allDownlineIds.length > 0) {
+      const portfolioSums = await db('investor_portfolios')
+        .whereIn('user_id', allDownlineIds)
+        .groupBy('user_id')
+        .select('user_id')
+        .sum('total_invested_amount as total');
+      for (const row of portfolioSums as any[]) {
+        investedByUser.set(Number(row.user_id), Number(row.total || 0));
+      }
+    }
+
+    const commissionBySource = new Map<string, number>();
+    let totalEarned = 0;
+    let tier1Earned = 0;
+    let tier2Earned = 0;
+    let tier3Earned = 0;
+    for (const c of commissionsRaw as any[]) {
+      const amt = Number(c.commission_amount || 0);
+      totalEarned += amt;
+      if (Number(c.tier) === 1) tier1Earned += amt;
+      else if (Number(c.tier) === 2) tier2Earned += amt;
+      else if (Number(c.tier) === 3) tier3Earned += amt;
+      const key = `${c.source_user_id}:${c.tier}`;
+      commissionBySource.set(key, (commissionBySource.get(key) || 0) + amt);
+    }
+
+    const mapMember = (r: any, tier: 1 | 2 | 3) => {
+      const lastInit = r.last_name ? `${String(r.last_name).charAt(0).toUpperCase()}.` : '';
+      return {
+        tier,
+        userId: Number(r.user_id),
+        name: `${r.first_name || ''} ${lastInit}`.trim() || r.account_number,
+        username: r.username || null,
+        accountNumber: r.account_number,
+        accountStatus: r.account_status,
+        joinedAt: r.joined_at,
+        totalInvested: Number((investedByUser.get(Number(r.user_id)) || 0).toFixed(2)),
+        commissionsGenerated: Number((commissionBySource.get(`${r.user_id}:${tier}`) || 0).toFixed(2)),
+      };
+    };
+
+    const network = [
+      ...tier1Rows.map((r: any) => mapMember(r, 1)),
+      ...tier2Rows.map((r: any) => mapMember(r, 2)),
+      ...tier3Rows.map((r: any) => mapMember(r, 3)),
+    ];
+
+    const commissions = commissionsRaw.map((c: any) => {
+      const lastInit = c.source_last_name ? `${String(c.source_last_name).charAt(0).toUpperCase()}.` : '';
+      return {
+        id: c.id,
+        commission_reference: c.commission_reference,
+        tier: Number(c.tier),
+        rate_percent: Number(c.rate_percent),
+        investment_amount: Number(c.investment_amount),
+        commission_amount: Number(c.commission_amount),
+        currency: c.currency,
+        status: c.status,
+        created_at: c.created_at,
+        offering_title: c.offering_title || 'Investment Plan',
+        source_name: `${c.source_first_name || ''} ${lastInit}`.trim() || c.source_account_number,
+        source_username: c.source_username || null,
+        source_account_number: c.source_account_number,
+      };
+    });
+
+    res.json({
+      referralCode,
+      referralSettings,
+      referrer,
+      summary: {
+        totalEarned: Number(totalEarned.toFixed(2)),
+        tier1Earned: Number(tier1Earned.toFixed(2)),
+        tier2Earned: Number(tier2Earned.toFixed(2)),
+        tier3Earned: Number(tier3Earned.toFixed(2)),
+        tier1Count: tier1Rows.length,
+        tier2Count: tier2Rows.length,
+        tier3Count: tier3Rows.length,
+      },
+      network,
+      commissions,
+    });
   } catch (err) {
     next(err);
   }

@@ -10,6 +10,7 @@ import {
 } from '../lib/crypto.ts';
 import { writeAuditLog } from '../lib/audit.ts';
 import { createNotification, notifyAllAdmins } from '../lib/notifications.ts';
+import { ensureInvestorReferralCode, generateUniqueReferralCode, resolveReferrerByCode } from '../lib/referrals.ts';
 import { ADMIN_RETURN_COOKIE_NAME, requireAuth, SESSION_COOKIE_NAME } from '../middleware/auth.ts';
 
 export const authRouter = Router();
@@ -74,6 +75,7 @@ const registerSchema = z
     postalCode: z.string().trim().max(40).optional().default(''),
     password: z.string().min(6, 'Password must be at least 6 characters.').max(128),
     passwordConfirmation: z.string().min(6, 'Password confirmation must be at least 6 characters.').max(128),
+    referralCode: z.string().trim().max(48).optional().default(''),
     acceptTerms: z.boolean().optional().default(true),
   })
   .refine((data) => data.password === data.passwordConfirmation, {
@@ -131,6 +133,10 @@ authRouter.post('/register', async (req, res, next) => {
 
     const now = new Date();
     const emptyOptional = isMysqlClient() ? null : '';
+    const ownReferralCode = await generateUniqueReferralCode(db);
+    const referrer = parsed.data.referralCode
+      ? await resolveReferrerByCode(db, parsed.data.referralCode)
+      : null;
     let createdUserId = 0;
 
     await db.transaction(async (trx) => {
@@ -148,6 +154,8 @@ authRouter.post('/register', async (req, res, next) => {
       await trx('investor_profiles').insert({
         user_id: userId,
         account_number: accountNumber,
+        referral_code: ownReferralCode,
+        referred_by_user_id: referrer ? referrer.userId : null,
         first_name: parsed.data.firstName,
         middle_name: parsed.data.middleName || null,
         last_name: parsed.data.lastName,
@@ -198,10 +206,21 @@ authRouter.post('/register', async (req, res, next) => {
       emailCtaPath: '/portal',
     });
 
+    if (referrer) {
+      await createNotification({
+        userId: referrer.userId,
+        category: 'referral_signup',
+        title: `New Referred Investor Joined (@${username})`,
+        message: `${parsed.data.firstName} ${parsed.data.lastName} (@${username}) registered using your referral link. You will automatically earn Tier 1 commissions on their allocated investments.`,
+        relatedEntityType: 'user',
+        relatedEntityId: createdUserId,
+      });
+    }
+
     await notifyAllAdmins(
       'account_registration',
       'New Investor Registration',
-      `New investor registered: ${parsed.data.firstName} ${parsed.data.lastName} (@${username}, ${accountNumber}).`,
+      `New investor registered: ${parsed.data.firstName} ${parsed.data.lastName} (@${username}, ${accountNumber})${referrer ? ` — referred by ${referrer.accountNumber}` : ''}.`,
       'user',
       createdUserId
     );
@@ -211,7 +230,13 @@ authRouter.post('/register', async (req, res, next) => {
       action: 'investor.register',
       entityType: 'user',
       entityId: createdUserId,
-      newData: { email, username, accountNumber },
+      newData: {
+        email,
+        username,
+        accountNumber,
+        referralCode: ownReferralCode,
+        referredByUserId: referrer ? referrer.userId : null,
+      },
       req,
     });
 
@@ -225,6 +250,7 @@ authRouter.post('/register', async (req, res, next) => {
         username,
         accountType: 'investor',
         accountNumber,
+        referralCode: ownReferralCode,
         firstName: parsed.data.firstName,
         lastName: parsed.data.lastName,
         kycStatus: 'not_submitted',
@@ -495,10 +521,14 @@ authRouter.get('/me', async (req, res, next) => {
       return;
     }
     const db = getDb();
-    const profile =
+    let profile =
       req.authUser.accountType === 'investor'
         ? await db('investor_profiles').where({ user_id: req.authUser.id }).first()
         : null;
+    if (profile && !profile.referral_code) {
+      await ensureInvestorReferralCode(db, req.authUser.id);
+      profile = await db('investor_profiles').where({ user_id: req.authUser.id }).first();
+    }
 
     let adminReturnAvailable = false;
     let adminReturnLabel: string | null = null;

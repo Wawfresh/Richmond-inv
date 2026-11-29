@@ -14,6 +14,7 @@ import {
   Menu,
   RefreshCw,
   Settings,
+  Share2,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -53,6 +54,8 @@ function getAdminNavIcon(to: string) {
       return Layers;
     case '/admin/portfolios':
       return Briefcase;
+    case '/admin/referrals':
+      return Share2;
     case '/admin/kyc':
       return FileCheck2;
     case '/admin/newsletter':

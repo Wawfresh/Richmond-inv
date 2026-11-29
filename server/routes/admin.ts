@@ -18,6 +18,7 @@ import {
 } from '../lib/email.ts';
 import { createNotification } from '../lib/notifications.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
+import { ensureInvestorReferralCode, getReferralSettings } from '../lib/referrals.ts';
 import { containsForbiddenSecretMaterial } from '../lib/walletVerification.ts';
 import {
   createPrivateUploader,
@@ -368,6 +369,8 @@ adminRouter.get('/investors', requireAdmin('investors.view'), async (req, res, n
         'investor_profiles.country_of_residence',
         'investor_profiles.kyc_status',
         'investor_profiles.cash_balance',
+        'investor_profiles.referral_code',
+        'investor_profiles.referred_by_user_id',
         'investor_profiles.withdrawal_wallet_method',
         'investor_profiles.withdrawal_wallet_network',
         'investor_profiles.withdrawal_wallet_address'
@@ -400,21 +403,60 @@ adminRouter.get('/investors/:id', requireAdmin('investors.view'), async (req, re
       res.status(404).json({ error: 'Investor not found.' });
       return;
     }
-    const profile = await db('investor_profiles').where({ user_id: userId }).first();
-    const kycSubmissions = await db('kyc_submissions').where({ user_id: userId }).orderBy('created_at', 'desc');
-    const investmentRequests = await db('investment_requests')
-      .join('share_offerings', 'investment_requests.offering_id', 'share_offerings.id')
-      .where('investment_requests.user_id', userId)
-      .orderBy('investment_requests.created_at', 'desc')
-      .select('investment_requests.*', 'share_offerings.title as offering_title');
-    const holdings = await db('investor_portfolios')
-      .join('share_offerings', 'investor_portfolios.offering_id', 'share_offerings.id')
-      .where('investor_portfolios.user_id', userId)
-      .select('investor_portfolios.*', 'share_offerings.title as offering_title');
-    const changeRequests = await db('profile_change_requests').where({ user_id: userId }).orderBy('created_at', 'desc');
-    const summary = await computeInvestorWithdrawableSummary(db, userId);
+    let profile = await db('investor_profiles').where({ user_id: userId }).first();
+    if (profile && !profile.referral_code) {
+      await ensureInvestorReferralCode(db, userId);
+      profile = await db('investor_profiles').where({ user_id: userId }).first();
+    }
+    const [kycSubmissions, investmentRequests, holdings, changeRequests, summary, directRefRow, commSumRow] =
+      await Promise.all([
+        db('kyc_submissions').where({ user_id: userId }).orderBy('created_at', 'desc'),
+        db('investment_requests')
+          .join('share_offerings', 'investment_requests.offering_id', 'share_offerings.id')
+          .where('investment_requests.user_id', userId)
+          .orderBy('investment_requests.created_at', 'desc')
+          .select('investment_requests.*', 'share_offerings.title as offering_title'),
+        db('investor_portfolios')
+          .join('share_offerings', 'investor_portfolios.offering_id', 'share_offerings.id')
+          .where('investor_portfolios.user_id', userId)
+          .select('investor_portfolios.*', 'share_offerings.title as offering_title'),
+        db('profile_change_requests').where({ user_id: userId }).orderBy('created_at', 'desc'),
+        computeInvestorWithdrawableSummary(db, userId),
+        db('investor_profiles').where({ referred_by_user_id: userId }).count('id as count').first(),
+        db('referral_commissions').where({ beneficiary_user_id: userId }).sum('commission_amount as total').first(),
+      ]);
 
-    res.json({ user, profile, kycSubmissions, investmentRequests, holdings, changeRequests, summary });
+    let referredBy: { userId: number; name: string; accountNumber: string; referralCode: string } | null = null;
+    if (profile?.referred_by_user_id) {
+      const refProf = await db('investor_profiles')
+        .where({ user_id: profile.referred_by_user_id })
+        .select('user_id', 'first_name', 'last_name', 'account_number', 'referral_code')
+        .first();
+      if (refProf) {
+        referredBy = {
+          userId: Number(refProf.user_id),
+          name: `${refProf.first_name || ''} ${refProf.last_name || ''}`.trim() || refProf.account_number,
+          accountNumber: refProf.account_number,
+          referralCode: refProf.referral_code || '',
+        };
+      }
+    }
+
+    res.json({
+      user,
+      profile,
+      kycSubmissions,
+      investmentRequests,
+      holdings,
+      changeRequests,
+      summary,
+      referralStats: {
+        referralCode: profile?.referral_code || '',
+        referredBy,
+        directReferralsCount: Number(directRefRow?.count || 0),
+        totalCommissionsEarned: Number(commSumRow?.total || 0),
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -3628,6 +3670,207 @@ adminRouter.post('/newsletter/send', requireAdmin('cms.manage'), async (req, res
       failedCount,
       status,
       errorSummary: errors.length > 0 ? errors.join(' | ') : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// J. 3-TIER REFERRAL PROGRAM SETTINGS & LEDGER
+adminRouter.get('/referral-settings', requireAdmin('settings.manage'), async (_req, res, next) => {
+  try {
+    const db = getDb();
+    const settings = await getReferralSettings(db);
+    res.json({ settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put('/referral-settings', requireAdmin('settings.manage'), async (req, res, next) => {
+  try {
+    const schema = z.object({
+      enabled: z.boolean(),
+      tier1Percent: z.coerce.number().min(0, 'Tier 1 rate must be 0% or higher.').max(100, 'Tier 1 rate cannot exceed 100%.'),
+      tier2Percent: z.coerce.number().min(0, 'Tier 2 rate must be 0% or higher.').max(100, 'Tier 2 rate cannot exceed 100%.'),
+      tier3Percent: z.coerce.number().min(0, 'Tier 3 rate must be 0% or higher.').max(100, 'Tier 3 rate cannot exceed 100%.'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid referral commission settings.' });
+      return;
+    }
+
+    const totalRate = Number(
+      (parsed.data.tier1Percent + parsed.data.tier2Percent + parsed.data.tier3Percent).toFixed(4)
+    );
+    if (totalRate > 100) {
+      res.status(400).json({ error: 'Combined Tier 1 + Tier 2 + Tier 3 commission rates cannot exceed 100%.' });
+      return;
+    }
+
+    const db = getDb();
+    const now = new Date();
+    const entries = [
+      {
+        setting_key: 'referral_program_enabled',
+        setting_value: parsed.data.enabled ? 'true' : 'false',
+        value_type: 'boolean',
+        group_name: 'referral',
+        description: 'Enable 3-tier referral links and automatic commission payouts',
+        is_public: true,
+      },
+      {
+        setting_key: 'referral_tier_1_percent',
+        setting_value: String(Number(parsed.data.tier1Percent.toFixed(4))),
+        value_type: 'number',
+        group_name: 'referral',
+        description: 'Tier 1 direct referral commission percentage (%)',
+        is_public: true,
+      },
+      {
+        setting_key: 'referral_tier_2_percent',
+        setting_value: String(Number(parsed.data.tier2Percent.toFixed(4))),
+        value_type: 'number',
+        group_name: 'referral',
+        description: 'Tier 2 second-level referral commission percentage (%)',
+        is_public: true,
+      },
+      {
+        setting_key: 'referral_tier_3_percent',
+        setting_value: String(Number(parsed.data.tier3Percent.toFixed(4))),
+        value_type: 'number',
+        group_name: 'referral',
+        description: 'Tier 3 third-level referral commission percentage (%)',
+        is_public: true,
+      },
+    ];
+
+    for (const item of entries) {
+      const existing = await db('system_settings').where({ setting_key: item.setting_key }).first();
+      if (existing) {
+        await db('system_settings')
+          .where({ setting_key: item.setting_key })
+          .update({
+            setting_value: item.setting_value,
+            updated_by: req.authUser!.id,
+            updated_at: now,
+          });
+      } else {
+        await db('system_settings').insert({
+          ...item,
+          updated_by: req.authUser!.id,
+          updated_at: now,
+        });
+      }
+    }
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      action: 'referral_settings.updated',
+      entityType: 'system_settings',
+      newData: parsed.data,
+      req,
+    });
+
+    const settings = await getReferralSettings(db);
+    res.json({ ok: true, settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/referrals', requireAdmin('investors.view'), async (_req, res, next) => {
+  try {
+    const db = getDb();
+    const [settings, commissions, referredCountRow, topReferrers] = await Promise.all([
+      getReferralSettings(db),
+      db('referral_commissions')
+        .join('users as benef', 'referral_commissions.beneficiary_user_id', 'benef.id')
+        .join('investor_profiles as benef_prof', 'referral_commissions.beneficiary_user_id', 'benef_prof.user_id')
+        .join('users as src', 'referral_commissions.source_user_id', 'src.id')
+        .join('investor_profiles as src_prof', 'referral_commissions.source_user_id', 'src_prof.user_id')
+        .leftJoin('share_offerings', 'referral_commissions.offering_id', 'share_offerings.id')
+        .orderBy('referral_commissions.created_at', 'desc')
+        .limit(200)
+        .select(
+          'referral_commissions.*',
+          'benef.email as beneficiary_email',
+          'benef_prof.account_number as beneficiary_account_number',
+          'benef_prof.first_name as beneficiary_first_name',
+          'benef_prof.last_name as beneficiary_last_name',
+          'benef_prof.referral_code as beneficiary_referral_code',
+          'src.email as source_email',
+          'src_prof.account_number as source_account_number',
+          'src_prof.first_name as source_first_name',
+          'src_prof.last_name as source_last_name',
+          'share_offerings.title as offering_title'
+        ),
+      db('investor_profiles').whereNotNull('referred_by_user_id').count('id as count').first(),
+      db('investor_profiles')
+        .join('users', 'investor_profiles.user_id', 'users.id')
+        .where('users.account_type', 'investor')
+        .whereNotNull('investor_profiles.referral_code')
+        .select(
+          'users.id as user_id',
+          'users.email',
+          'investor_profiles.first_name',
+          'investor_profiles.last_name',
+          'investor_profiles.account_number',
+          'investor_profiles.referral_code'
+        ),
+    ]);
+
+    const directCounts = await db('investor_profiles')
+      .whereNotNull('referred_by_user_id')
+      .groupBy('referred_by_user_id')
+      .select('referred_by_user_id')
+      .count('id as cnt');
+    const directMap = new Map<number, number>();
+    for (const row of directCounts as any[]) {
+      directMap.set(Number(row.referred_by_user_id), Number(row.cnt || 0));
+    }
+
+    const earnedByBenef = new Map<number, number>();
+    let totalCommissionsPaid = 0;
+    let tier1Total = 0;
+    let tier2Total = 0;
+    let tier3Total = 0;
+    for (const c of commissions as any[]) {
+      const amt = Number(c.commission_amount || 0);
+      totalCommissionsPaid += amt;
+      if (Number(c.tier) === 1) tier1Total += amt;
+      else if (Number(c.tier) === 2) tier2Total += amt;
+      else if (Number(c.tier) === 3) tier3Total += amt;
+      earnedByBenef.set(Number(c.beneficiary_user_id), (earnedByBenef.get(Number(c.beneficiary_user_id)) || 0) + amt);
+    }
+
+    const referrersSummary = (topReferrers as any[])
+      .map((r) => ({
+        userId: Number(r.user_id),
+        email: r.email,
+        name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || r.account_number,
+        accountNumber: r.account_number,
+        referralCode: r.referral_code,
+        directReferrals: directMap.get(Number(r.user_id)) || 0,
+        totalEarned: Number((earnedByBenef.get(Number(r.user_id)) || 0).toFixed(2)),
+      }))
+      .filter((r) => r.directReferrals > 0 || r.totalEarned > 0)
+      .sort((a, b) => b.totalEarned - a.totalEarned || b.directReferrals - a.directReferrals)
+      .slice(0, 50);
+
+    res.json({
+      settings,
+      summary: {
+        totalCommissionsPaid: Number(totalCommissionsPaid.toFixed(2)),
+        tier1Total: Number(tier1Total.toFixed(2)),
+        tier2Total: Number(tier2Total.toFixed(2)),
+        tier3Total: Number(tier3Total.toFixed(2)),
+        totalReferredInvestors: Number(referredCountRow?.count || 0),
+        commissionsCount: commissions.length,
+      },
+      commissions,
+      topReferrers: referrersSummary,
     });
   } catch (err) {
     next(err);

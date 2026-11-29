@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, Copy } from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
 import { StatusBadge } from '../../components/StatusBadge';
 import { INVESTOR_NAV } from './InvestorDashboardPage';
@@ -14,6 +16,7 @@ export function InvestorAccountPage() {
   const [passForm, setPassForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [walletForm, setWalletForm] = useState({ method: '', network: '', address: '' });
   const [savingWallet, setSavingWallet] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
@@ -181,6 +184,46 @@ export function InvestorAccountPage() {
                             data.profile.withdrawal_wallet_network ? ` (${data.profile.withdrawal_wallet_network})` : ''
                           }: ${data.profile.withdrawal_wallet_address}`
                         : 'Not configured'}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2 pt-3 border-t border-[#E5E8EE] space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <dt className="text-[#4A5260]">Personal Referral Code &amp; Link</dt>
+                      <Link to="/portal/referrals" className="text-[#997837] font-semibold hover:underline">
+                        Open 3-Tier Referral Program
+                      </Link>
+                    </div>
+                    <dd className="space-y-2">
+                      <div className="font-mono font-semibold text-[#0B172A]">
+                        Code: {data?.profile?.referral_code || '—'}
+                      </div>
+                      {data?.profile?.referral_code && typeof window !== 'undefined' && (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <span className="flex-1 px-3 py-2 border border-[#D6DAE2] bg-[#FCFBF8] font-mono break-all text-[#0B172A]">
+                            {`${window.location.origin}/register?ref=${encodeURIComponent(data.profile.referral_code)}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  `${window.location.origin}/register?ref=${encodeURIComponent(
+                                    data.profile.referral_code
+                                  )}`
+                                );
+                                setCopiedRef(true);
+                                setTimeout(() => setCopiedRef(false), 2000);
+                              } catch {
+                                // Ignore clipboard denial
+                              }
+                            }}
+                            className="inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#0B172A] text-white font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            {copiedRef ? <Check className="w-3.5 h-3.5 text-[#C9A968]" /> : <Copy className="w-3.5 h-3.5" />}
+                            <span>{copiedRef ? 'Copied' : 'Copy Link'}</span>
+                          </button>
+                        </div>
+                      )}
                     </dd>
                   </div>
                 </dl>
