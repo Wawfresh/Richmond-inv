@@ -1,6 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowUpRight, Check, Copy, FileText, Lock, Pencil, Share2, ShieldCheck, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Check,
+  Copy,
+  FileText,
+  Lock,
+  Pencil,
+  RefreshCw,
+  Share2,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import { PortalShell } from '../../components/PortalShell';
 import { formatKycStatusLabel, StatusBadge } from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -50,6 +62,8 @@ export function InvestorDashboardPage() {
   const [downloadingStatement, setDownloadingStatement] = useState(false);
   const [statementError, setStatementError] = useState('');
   const [copiedRefLink, setCopiedRefLink] = useState(false);
+  const [refreshingDashboard, setRefreshingDashboard] = useState(false);
+  const [activityTab, setActivityTab] = useState<'all' | 'profits' | 'deposits' | 'withdrawals' | 'ledger'>('all');
 
   const syncProfileDraft = (p: any) => {
     if (!p) return;
@@ -119,7 +133,37 @@ export function InvestorDashboardPage() {
     }
   };
 
+  const handleRefreshDashboard = async () => {
+    setRefreshingDashboard(true);
+    await loadDashboard();
+    setRefreshingDashboard(false);
+  };
+
   const availableBalance = Number(data?.metrics?.availableBalance || 0);
+  const activeInvestments: any[] = data?.activeInvestments || [];
+  const activityFeed: any[] = data?.activityFeed || [];
+  const dividends: any[] = data?.dividends || [];
+  const recentReferralCommissions: any[] = data?.recentReferralCommissions || [];
+  const recentDeposits: any[] = data?.recentDeposits || [];
+  const recentRequests: any[] = data?.recentRequests || [];
+  const withdrawals: any[] = data?.withdrawals || [];
+  const recentTransactions: any[] = data?.recentTransactions || [];
+
+  const totalProfitEarned = Number(data?.metrics?.totalProfitEarned || 0);
+  const totalProfitPercent = Number(data?.metrics?.totalProfitPercent || 0);
+  const valuationProfit = Number(data?.metrics?.valuationProfit || 0);
+  const dividendsDistributed = Number(data?.metrics?.totalDividendsDistributed || 0);
+  const referralProfitEarned = Number(data?.metrics?.referralProfitEarned || 0);
+  const expectedActiveReturn = Number(data?.metrics?.expectedActiveReturn || 0);
+  const effectivePortfolioValue = Number(
+    data?.metrics?.effectivePortfolioValue ??
+      data?.metrics?.portfolioValuation ??
+      data?.metrics?.totalInvestedCapital ??
+      0
+  );
+
+  const profitRecordsCount = dividends.length + recentReferralCommissions.length;
+  const depositsOrdersCount = recentDeposits.length + recentRequests.length;
 
   return (
     <PortalShell portalTitle="Investor Portal" breadcrumbLabel="Dashboard" navItems={INVESTOR_NAV} variant="investor">
@@ -158,8 +202,8 @@ export function InvestorDashboardPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="space-y-1 mr-1">
                 <div className="text-[11px] uppercase tracking-wider text-[#4A5260]">KYC Verification</div>
                 <StatusBadge
                   status={data.profile?.kyc_status}
@@ -174,18 +218,727 @@ export function InvestorDashboardPage() {
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
               <Link
-                to="/portal/kyc"
-                className="px-4 py-2.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] whitespace-nowrap"
+                to="/portal/withdraw"
+                className="px-4 py-2.5 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#0B172A] hover:text-[#FCFBF8] transition-colors whitespace-nowrap"
               >
-                {data.profile?.kyc_status === 'approved'
-                  ? 'KYC Verified'
-                  : data.profile?.kyc_status === 'rejected' || data.profile?.kyc_status === 'additional_info_required'
-                  ? 'Resubmit KYC'
-                  : data.profile?.kyc_status === 'submitted' || data.profile?.kyc_status === 'under_review'
-                  ? 'View KYC Status'
-                  : 'Complete KYC Verification'}
+                Withdraw Funds
               </Link>
+              <button
+                type="button"
+                onClick={handleRefreshDashboard}
+                disabled={refreshingDashboard}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold border border-[#D6DAE2] text-[#4A5260] hover:text-[#0B172A] hover:border-[#0B172A] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingDashboard ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
             </div>
+          </section>
+
+          {/* Key Financial, Profit & Operational Figures (100% DB-derived) */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="text-xs text-[#4A5260] font-medium">Total Invested Capital</div>
+              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
+                {formatCurrency(data.metrics?.totalInvestedCapital || 0)}
+              </div>
+              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
+                {data.metrics?.activeInvestmentsCount ?? activeInvestments.length} active plan
+                {(data.metrics?.activeInvestmentsCount ?? activeInvestments.length) === 1 ? '' : 's'} ·{' '}
+                {formatNumber(data.metrics?.totalShareholdings || 0)} shares
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[#4A5260] font-medium">Total Profit Earned</span>
+                {Number(data.metrics?.totalInvestedCapital || 0) > 0 && (
+                  <span
+                    className={`text-xs font-mono font-semibold tabular-nums ${
+                      totalProfitEarned < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
+                    }`}
+                  >
+                    {totalProfitEarned >= 0 ? '+' : ''}
+                    {totalProfitPercent.toFixed(2)}%
+                  </span>
+                )}
+              </div>
+              <div
+                className={`font-mono text-2xl font-semibold tabular-nums mt-2 ${
+                  totalProfitEarned < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
+                }`}
+              >
+                {totalProfitEarned > 0 ? '+' : ''}
+                {formatCurrency(totalProfitEarned)}
+              </div>
+              <div className="text-[11px] text-[#4A5260] mt-1.5 font-mono tabular-nums">
+                Dividends {formatCurrency(dividendsDistributed)} · Valuation{' '}
+                {valuationProfit >= 0 ? '+' : ''}
+                {formatCurrency(valuationProfit)} · Referrals {formatCurrency(referralProfitEarned)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[#4A5260] font-medium">Withdrawable Balance</span>
+                <Link to="/portal/withdraw" className="text-xs font-semibold text-[#997837] hover:underline">
+                  Withdraw
+                </Link>
+              </div>
+              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
+                {formatCurrency(availableBalance)}
+              </div>
+              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
+                Cash Balance: {formatCurrency(data.metrics?.cashBalance || 0)}
+                {Number(data.metrics?.pendingWithdrawals || 0) > 0
+                  ? ` · In Review: ${formatCurrency(data.metrics.pendingWithdrawals)}`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="text-xs text-[#4A5260] font-medium">Portfolio Valuation</div>
+              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
+                {formatCurrency(effectivePortfolioValue)}
+              </div>
+              <div className="text-xs text-[#4A5260] mt-1.5">
+                {data.metrics?.portfolioValuation !== null
+                  ? 'Based on authorized unit valuations'
+                  : 'Carrying at verified acquisition cost basis'}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="text-xs text-[#4A5260] font-medium">Expected Plan Returns</div>
+              <div className="font-mono text-2xl font-semibold text-[#997837] tabular-nums mt-2">
+                +{formatCurrency(expectedActiveReturn)}
+              </div>
+              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
+                Projected across active plans
+                {Number(data.metrics?.declaredDividendsPending || 0) > 0
+                  ? ` · Declared: ${formatCurrency(data.metrics.declaredDividendsPending)}`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
+              <div className="text-xs text-[#4A5260] font-medium">Total Withdrawn &amp; Orders</div>
+              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
+                {formatCurrency(data.metrics?.totalWithdrawn || 0)}
+              </div>
+              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
+                Completed Orders: {data.metrics?.completedInvestmentsCount ?? 0} · Pending:{' '}
+                {data.metrics?.pendingRequestsCount ?? 0}
+              </div>
+            </div>
+          </section>
+
+          {/* Active Investments & Performance */}
+          <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3.5">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Active Investments</h2>
+                <p className="text-xs text-[#4A5260] mt-0.5">
+                  Live allocated investment plans, principal cost basis, current valuation, and realized profits.
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <Link
+                  to="/portal/offerings"
+                  className="px-3.5 py-2 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] whitespace-nowrap"
+                >
+                  New Investment
+                </Link>
+                <Link
+                  to="/portal/portfolio"
+                  className="text-xs font-semibold text-[#0B172A] hover:underline whitespace-nowrap"
+                >
+                  Full Portfolio
+                </Link>
+              </div>
+            </div>
+
+            {activeInvestments.length === 0 ? (
+              <div className="py-8 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="font-medium text-[#0B172A]">No active investment plans allocated yet.</p>
+                  <p className="text-xs text-[#4A5260]">
+                    Once your deposit or dashboard balance investment is allocated, your active positions and earned
+                    profits appear here automatically.
+                  </p>
+                </div>
+                <Link
+                  to="/portal/offerings"
+                  className="px-4 py-2.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] whitespace-nowrap"
+                >
+                  Explore Investment Plans
+                </Link>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[820px]">
+                  <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                    <tr>
+                      <th className="py-2.5 pr-4 font-semibold">Investment Plan</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Invested Principal</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Shares</th>
+                      <th className="py-2.5 pr-4 font-semibold">Target ROI &amp; Term</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Current Value</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Profit Earned</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Expected Return</th>
+                      <th className="py-2.5 pr-4 font-semibold">Started</th>
+                      <th className="py-2.5 font-semibold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E8EE]">
+                    {activeInvestments.map((inv: any) => (
+                      <tr key={inv.id} className="hover:bg-[#FCFBF8]">
+                        <td className="py-3 pr-4">
+                          <div className="font-semibold text-[#0B172A]">{inv.offering_title}</div>
+                          <div className="text-[11px] text-[#4A5260] font-mono">
+                            {inv.offering_reference} · {inv.offering_category}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
+                          {formatCurrency(inv.invested_amount, inv.currency)}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono tabular-nums text-[#0B172A]">
+                          {formatNumber(inv.total_shares)}
+                        </td>
+                        <td className="py-3 pr-4 font-mono tabular-nums text-[#4A5260] whitespace-nowrap">
+                          {formatRoi(inv.expected_roi_percent)} ·{' '}
+                          {formatPlanDuration(
+                            inv.duration_months,
+                            inv.duration_days,
+                            inv.duration_hours,
+                            inv.duration_unit,
+                            inv.duration_value
+                          )}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
+                          {formatCurrency(inv.current_value, inv.currency)}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono tabular-nums">
+                          <div
+                            className={`font-semibold ${
+                              Number(inv.profit_earned) < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
+                            }`}
+                          >
+                            {Number(inv.profit_earned) > 0 ? '+' : ''}
+                            {formatCurrency(inv.profit_earned, inv.currency)}
+                          </div>
+                          {Number(inv.dividends_earned) > 0 && (
+                            <div className="text-[11px] text-[#4A5260]">
+                              Div: {formatCurrency(inv.dividends_earned, inv.currency)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4 text-right font-mono tabular-nums text-[#997837] font-semibold">
+                          +{formatCurrency(inv.expected_profit, inv.currency)}
+                        </td>
+                        <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                          {formatDate(inv.started_at)}
+                        </td>
+                        <td className="py-3">
+                          <StatusBadge status="active" label="Active" />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-[#D6DAE2] bg-[#FCFBF8] font-mono tabular-nums text-xs">
+                    <tr>
+                      <td className="py-3 pr-4 font-sans font-semibold text-[#0B172A]">
+                        Total Active Positions ({activeInvestments.length})
+                      </td>
+                      <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
+                        {formatCurrency(
+                          activeInvestments.reduce((s, x) => s + Number(x.invested_amount || 0), 0)
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
+                        {formatNumber(activeInvestments.reduce((s, x) => s + Number(x.total_shares || 0), 0))}
+                      </td>
+                      <td className="py-3 pr-4" />
+                      <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
+                        {formatCurrency(activeInvestments.reduce((s, x) => s + Number(x.current_value || 0), 0))}
+                      </td>
+                      <td className="py-3 pr-4 text-right font-semibold text-[#146348]">
+                        {(() => {
+                          const sumP = activeInvestments.reduce((s, x) => s + Number(x.profit_earned || 0), 0);
+                          return `${sumP > 0 ? '+' : ''}${formatCurrency(sumP)}`;
+                        })()}
+                      </td>
+                      <td className="py-3 pr-4 text-right font-semibold text-[#997837]">
+                        +{formatCurrency(expectedActiveReturn)}
+                      </td>
+                      <td colSpan={2} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Unified Investment Activity & Profit Center */}
+          <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3.5">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">
+                  Investment Activity &amp; Profit History
+                </h2>
+                <p className="text-xs text-[#4A5260] mt-0.5">
+                  Complete real-time record of active allocations, profit payouts, deposits, orders, withdrawals, and
+                  ledger statements.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleDownloadStatement}
+                  disabled={downloadingStatement}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#C9A968]" />
+                  <span>{downloadingStatement ? 'Generating PDF...' : 'Download Statement PDF'}</span>
+                </button>
+                <Link
+                  to="/portal/orders"
+                  className="text-xs font-semibold text-[#0B172A] hover:underline whitespace-nowrap shrink-0"
+                >
+                  Manage Orders
+                </Link>
+              </div>
+            </div>
+
+            {statementError && (
+              <div className="p-2.5 border border-[#991B1B]/30 bg-[#991B1B]/5 text-xs text-[#991B1B]">
+                {statementError}
+              </div>
+            )}
+
+            {/* Interactive Segmented Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[#E5E8EE] pb-3">
+              {[
+                { id: 'all' as const, label: `All Activity (${activityFeed.length})` },
+                { id: 'profits' as const, label: `Profits & Dividends (${profitRecordsCount})` },
+                { id: 'deposits' as const, label: `Deposits & Orders (${depositsOrdersCount})` },
+                { id: 'withdrawals' as const, label: `Withdrawals (${withdrawals.length})` },
+                { id: 'ledger' as const, label: `Ledger Transactions (${recentTransactions.length})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActivityTab(tab.id)}
+                  className={`px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    activityTab === tab.id
+                      ? 'bg-[#0B172A] text-[#FCFBF8]'
+                      : 'bg-[#FCFBF8] text-[#4A5260] border border-[#E5E8EE] hover:text-[#0B172A] hover:border-[#0B172A]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Tab 1: Unified All Activity Stream */}
+            {activityTab === 'all' && (
+              <>
+                {activityFeed.length === 0 ? (
+                  <div className="py-8 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
+                    <p>No investment activity recorded yet. Start by subscribing to an investment plan.</p>
+                    <Link
+                      to="/portal/offerings"
+                      className="px-4 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#FCFBF8]"
+                    >
+                      View Investment Plans
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs min-w-[760px]">
+                      <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                        <tr>
+                          <th className="py-2.5 pr-4 font-semibold">Date &amp; Time</th>
+                          <th className="py-2.5 pr-4 font-semibold">Activity Type</th>
+                          <th className="py-2.5 pr-4 font-semibold">Details &amp; Reference</th>
+                          <th className="py-2.5 pr-4 text-right font-semibold">Amount</th>
+                          <th className="py-2.5 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E8EE]">
+                        {activityFeed.map((item: any) => (
+                          <tr key={item.id} className="hover:bg-[#FCFBF8]">
+                            <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] tabular-nums whitespace-nowrap">
+                              {formatDateTime(item.occurredAt)}
+                            </td>
+                            <td className="py-3 pr-4 font-semibold text-[#0B172A] whitespace-nowrap">
+                              {item.typeLabel}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <div className="font-medium text-[#0B172A]">{item.title}</div>
+                              <div className="text-[11px] text-[#4A5260] font-mono">
+                                {item.reference} · {item.subtitle}
+                              </div>
+                            </td>
+                            <td
+                              className={`py-3 pr-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                item.direction === 'in'
+                                  ? 'text-[#146348]'
+                                  : item.direction === 'out'
+                                  ? 'text-[#991B1B]'
+                                  : 'text-[#0B172A]'
+                              }`}
+                            >
+                              {item.direction === 'in' ? '+' : item.direction === 'out' ? '-' : ''}
+                              {formatCurrency(item.amount, item.currency)}
+                            </td>
+                            <td className="py-3">
+                              <div className="flex items-center gap-2">
+                                <StatusBadge status={item.status} />
+                                {item.actionPath && item.actionLabel && (
+                                  <Link
+                                    to={item.actionPath}
+                                    className="text-[11px] font-semibold text-[#997837] hover:underline whitespace-nowrap"
+                                  >
+                                    {item.actionLabel}
+                                  </Link>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Tab 2: Profits, Dividends & Referral Earnings */}
+            {activityTab === 'profits' && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-b border-[#E5E8EE] pb-4 text-xs">
+                  <div>
+                    <div className="text-[#4A5260]">Distributed Dividends</div>
+                    <div className="font-mono text-lg font-semibold text-[#146348] tabular-nums mt-0.5">
+                      +{formatCurrency(dividendsDistributed)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#4A5260]">Portfolio Valuation Gain</div>
+                    <div
+                      className={`font-mono text-lg font-semibold tabular-nums mt-0.5 ${
+                        valuationProfit < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
+                      }`}
+                    >
+                      {valuationProfit >= 0 ? '+' : ''}
+                      {formatCurrency(valuationProfit)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#4A5260]">Referral Commissions Credited</div>
+                    <div className="font-mono text-lg font-semibold text-[#146348] tabular-nums mt-0.5">
+                      +{formatCurrency(referralProfitEarned)}
+                    </div>
+                  </div>
+                </div>
+
+                {dividends.length === 0 && recentReferralCommissions.length === 0 ? (
+                  <p className="py-6 text-sm text-[#4A5260]">
+                    No dividend payouts or referral commission earnings have been recorded yet.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs min-w-[720px]">
+                      <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                        <tr>
+                          <th className="py-2.5 pr-4 font-semibold">Date</th>
+                          <th className="py-2.5 pr-4 font-semibold">Source</th>
+                          <th className="py-2.5 pr-4 font-semibold">Reference &amp; Details</th>
+                          <th className="py-2.5 pr-4 text-right font-semibold">Profit Credited</th>
+                          <th className="py-2.5 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E8EE]">
+                        {dividends.map((d: any) => (
+                          <tr key={`div-row-${d.id}`} className="hover:bg-[#FCFBF8]">
+                            <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                              {formatDate(d.distributed_at || d.declared_at)}
+                            </td>
+                            <td className="py-3 pr-4 font-semibold text-[#0B172A]">Dividend Distribution</td>
+                            <td className="py-3 pr-4">
+                              <div className="font-medium text-[#0B172A]">
+                                {d.offering_title} — {d.period_label}
+                              </div>
+                              <div className="text-[11px] font-mono text-[#4A5260]">
+                                {d.dividend_reference} · {formatNumber(d.shares_eligible)} shares @{' '}
+                                {formatCurrency(d.rate_per_share, d.currency)}/share
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono font-semibold text-[#146348] tabular-nums">
+                              +{formatCurrency(d.gross_amount, d.currency)}
+                            </td>
+                            <td className="py-3">
+                              <StatusBadge status={d.status} />
+                            </td>
+                          </tr>
+                        ))}
+                        {recentReferralCommissions.map((c: any) => (
+                          <tr key={`ref-row-${c.id}`} className="hover:bg-[#FCFBF8]">
+                            <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                              {formatDate(c.created_at)}
+                            </td>
+                            <td className="py-3 pr-4 font-semibold text-[#0B172A]">
+                              Tier {c.tier} Referral ({c.rate_percent}%)
+                            </td>
+                            <td className="py-3 pr-4">
+                              <div className="font-medium text-[#0B172A]">{c.offering_title}</div>
+                              <div className="text-[11px] font-mono text-[#4A5260]">
+                                {c.commission_reference} · From {c.source_name} (
+                                {formatCurrency(c.investment_amount, c.currency)} invested)
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono font-semibold text-[#146348] tabular-nums">
+                              +{formatCurrency(c.commission_amount, c.currency)}
+                            </td>
+                            <td className="py-3">
+                              <StatusBadge status={c.status} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab 3: Deposits & Investment Orders */}
+            {activityTab === 'deposits' && (
+              <div className="space-y-6">
+                {recentRequests.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5260]">
+                      Investment Subscription Orders
+                    </h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs min-w-[680px]">
+                        <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                          <tr>
+                            <th className="py-2 pr-4 font-semibold">Reference</th>
+                            <th className="py-2 pr-4 font-semibold">Investment Plan</th>
+                            <th className="py-2 pr-4 text-right font-semibold">Shares</th>
+                            <th className="py-2 pr-4 text-right font-semibold">Amount</th>
+                            <th className="py-2 pr-4 font-semibold">Date</th>
+                            <th className="py-2 font-semibold">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E8EE]">
+                          {recentRequests.map((r: any) => (
+                            <tr key={r.id} className="hover:bg-[#FCFBF8]">
+                              <td className="py-2.5 pr-4 font-mono tabular-nums font-semibold text-[#0B172A]">
+                                {r.request_reference}
+                              </td>
+                              <td className="py-2.5 pr-4 font-medium text-[#0B172A]">{r.offering_title}</td>
+                              <td className="py-2.5 pr-4 text-right font-mono tabular-nums">
+                                {formatNumber(r.requested_quantity)}
+                              </td>
+                              <td className="py-2.5 pr-4 text-right font-mono tabular-nums font-semibold">
+                                {formatCurrency(r.total_amount, r.currency)}
+                              </td>
+                              <td className="py-2.5 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                                {formatDate(r.created_at)}
+                              </td>
+                              <td className="py-2.5">
+                                <div className="flex items-center gap-2">
+                                  <StatusBadge status={r.status} />
+                                  {['awaiting_payment', 'submitted', 'under_review'].includes(r.status) && (
+                                    <Link
+                                      to={`/portal/pay/${r.id}`}
+                                      className="text-[11px] font-semibold text-[#997837] hover:underline whitespace-nowrap"
+                                    >
+                                      Complete Payment
+                                    </Link>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {recentDeposits.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#4A5260]">
+                      Submitted Crypto Deposits
+                    </h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs min-w-[720px]">
+                        <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                          <tr>
+                            <th className="py-2 pr-4 font-semibold">Reference</th>
+                            <th className="py-2 pr-4 font-semibold">Investment Plan</th>
+                            <th className="py-2 pr-4 text-right font-semibold">Deposit Amount</th>
+                            <th className="py-2 pr-4 font-semibold">Payment Method</th>
+                            <th className="py-2 pr-4 font-semibold">TX / Ref</th>
+                            <th className="py-2 pr-4 font-semibold">Submitted</th>
+                            <th className="py-2 font-semibold">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E8EE]">
+                          {recentDeposits.map((dep: any) => (
+                            <tr key={dep.id} className="hover:bg-[#FCFBF8]">
+                              <td className="py-2.5 pr-4 font-mono tabular-nums font-semibold text-[#0B172A]">
+                                {dep.payment_reference}
+                              </td>
+                              <td className="py-2.5 pr-4">
+                                <div className="font-medium text-[#0B172A]">{dep.offering_title}</div>
+                                {dep.rejection_reason && dep.status === 'rejected' && (
+                                  <div className="text-[11px] text-[#991B1B] mt-0.5">
+                                    Reason: {dep.rejection_reason}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
+                                {formatCurrency(dep.submitted_amount, dep.currency)}
+                              </td>
+                              <td className="py-2.5 pr-4 whitespace-nowrap">
+                                {dep.payment_method_name} ({dep.payment_network})
+                              </td>
+                              <td
+                                className="py-2.5 pr-4 font-mono text-[11px] text-[#4A5260] max-w-[160px] truncate"
+                                title={dep.transaction_hash}
+                              >
+                                {dep.transaction_hash}
+                              </td>
+                              <td className="py-2.5 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                                {formatDate(dep.created_at)}
+                              </td>
+                              <td className="py-2.5">
+                                <StatusBadge status={dep.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {recentRequests.length === 0 && recentDeposits.length === 0 && (
+                  <div className="py-6 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
+                    <p>No investment orders or deposits submitted yet.</p>
+                    <Link
+                      to="/portal/offerings"
+                      className="px-4 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#FCFBF8]"
+                    >
+                      Go to Invest &amp; Deposit
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Tab 4: Withdrawals History */}
+            {activityTab === 'withdrawals' && (
+              <>
+                {withdrawals.length === 0 ? (
+                  <div className="py-6 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
+                    <p>No withdrawal requests submitted yet.</p>
+                    <Link
+                      to="/portal/withdraw"
+                      className="px-4 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#FCFBF8]"
+                    >
+                      Request Withdrawal
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs min-w-[720px]">
+                      <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
+                        <tr>
+                          <th className="py-2.5 pr-4 font-semibold">Reference</th>
+                          <th className="py-2.5 pr-4 font-semibold">Method &amp; Network</th>
+                          <th className="py-2.5 pr-4 font-semibold">Destination Wallet</th>
+                          <th className="py-2.5 pr-4 text-right font-semibold">Amount</th>
+                          <th className="py-2.5 pr-4 font-semibold">Requested</th>
+                          <th className="py-2.5 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E5E8EE]">
+                        {withdrawals.map((w: any) => (
+                          <tr key={w.id} className="hover:bg-[#FCFBF8]">
+                            <td className="py-3 pr-4 font-mono font-semibold text-[#0B172A] whitespace-nowrap">
+                              {w.withdrawal_reference}
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              {w.payout_method}
+                              {w.network ? ` (${w.network})` : ''}
+                            </td>
+                            <td
+                              className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] max-w-[200px] truncate"
+                              title={w.destination_address}
+                            >
+                              {w.destination_address}
+                              {w.rejection_reason && w.status === 'rejected' && (
+                                <div className="text-[#991B1B] font-sans mt-0.5 truncate">
+                                  Note: {w.rejection_reason}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono font-semibold text-[#991B1B] tabular-nums whitespace-nowrap">
+                              -{formatCurrency(w.amount, w.currency)}
+                            </td>
+                            <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                              {formatDateTime(w.created_at)}
+                            </td>
+                            <td className="py-3">
+                              <StatusBadge status={w.status} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Tab 5: Settled Ledger Transactions */}
+            {activityTab === 'ledger' && (
+              <>
+                {recentTransactions.length === 0 ? (
+                  <p className="py-6 text-sm text-[#4A5260]">
+                    No settled ledger transactions exist yet. Share allocations, dividends, and balance credits appear
+                    here once processed.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E5E8EE]">
+                    {recentTransactions.map((tx: any) => (
+                      <div key={tx.id} className="py-3 flex items-center justify-between gap-4 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-medium text-[#0B172A]">{tx.description}</div>
+                          <div className="text-[#4A5260] font-mono mt-0.5">
+                            {tx.transaction_reference} · {formatDateTime(tx.occurred_at)}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
+                            Number(tx.amount) < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
+                          }`}
+                        >
+                          {Number(tx.amount) > 0 ? '+' : ''}
+                          {formatCurrency(tx.amount, tx.currency)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </section>
 
           {/* KYC Verification Status Summary Banner */}
@@ -247,54 +1000,6 @@ export function InvestorDashboardPage() {
               </section>
             );
           })()}
-
-          {/* Key Financial & Operational Figures (100% DB-derived) */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-            <div className="bg-white border border-[#E5E8EE] p-6">
-              <div className="text-xs uppercase tracking-wider text-[#4A5260]">Total Invested Capital</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(data.metrics?.totalInvestedCapital || 0)}
-              </div>
-              <div className="text-xs text-[#4A5260] mt-1">Verified allocated principal</div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-6">
-              <div className="text-xs uppercase tracking-wider text-[#4A5260]">Total Shareholdings</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatNumber(data.metrics?.totalShareholdings || 0)}
-              </div>
-              <div className="text-xs text-[#4A5260] mt-1">Allocated shares across offerings</div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-6">
-              <div className="text-xs uppercase tracking-wider text-[#4A5260]">Portfolio Valuation</div>
-              <div className="font-mono text-2xl font-semibold text-[#146348] tabular-nums mt-2">
-                {data.metrics?.portfolioValuation !== null
-                  ? formatCurrency(data.metrics.portfolioValuation)
-                  : formatCurrency(data.metrics?.totalInvestedCapital || 0)}
-              </div>
-              <div className="text-xs text-[#4A5260] mt-1">
-                {data.metrics?.portfolioValuation !== null
-                  ? 'Based on authorized unit valuations'
-                  : 'At acquisition cost basis'}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="text-xs uppercase tracking-wider text-[#4A5260]">Withdrawable Balance</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(availableBalance)}
-              </div>
-              <div className="text-xs text-[#146348] font-mono tabular-nums mt-1">
-                Dividends: {formatCurrency(data.metrics?.totalDividendsDistributed || 0)}
-              </div>
-              {Number(data.metrics?.cashBalance || 0) > 0 && (
-                <div className="text-xs text-[#997837] font-mono tabular-nums mt-0.5">
-                  Cash Balance: {formatCurrency(data.metrics?.cashBalance || 0)}
-                </div>
-              )}
-            </div>
-          </section>
 
           {/* Referral Link & 3-Tier Commissions Card */}
           {(() => {
@@ -693,140 +1398,43 @@ export function InvestorDashboardPage() {
             )}
           </section>
 
-          {/* Investment Deposits & Verification Status */}
-          <section className="bg-white border border-[#E5E8EE] p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3">
-              <div>
-                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Investment Deposits</h2>
-                <p className="text-xs text-[#4A5260] mt-0.5">
-                  Track submitted cryptocurrency deposits, selected plans, payment networks, and Treasury approval status.
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <Link
-                  to="/portal/offerings"
-                  className="px-3.5 py-1.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] whitespace-nowrap"
-                >
-                  New Investment
-                </Link>
-                <Link to="/portal/orders" className="text-xs font-semibold text-[#0B172A] hover:underline whitespace-nowrap">
-                  View All
-                </Link>
-              </div>
-            </div>
-
-            {(data.recentDeposits || []).length === 0 ? (
-              <div className="py-6 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
-                <p>No investment deposits submitted yet. Select a plan and make a deposit to begin.</p>
-                <Link
-                  to="/portal/offerings"
-                  className="px-4 py-2 text-xs font-semibold border border-[#0B172A] text-[#0B172A] hover:bg-[#FCFBF8]"
-                >
-                  Go to Invest &amp; Deposit
-                </Link>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs min-w-[720px]">
-                  <thead className="border-b border-[#E5E8EE] text-[#4A5260] uppercase tracking-wider">
-                    <tr>
-                      <th className="py-2.5 pr-4">Reference</th>
-                      <th className="py-2.5 pr-4">Investment Plan</th>
-                      <th className="py-2.5 pr-4 text-right">Deposit Amount</th>
-                      <th className="py-2.5 pr-4">Payment Method</th>
-                      <th className="py-2.5 pr-4">TX / Ref</th>
-                      <th className="py-2.5 pr-4">Submitted</th>
-                      <th className="py-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E5E8EE]">
-                    {data.recentDeposits.map((dep: any) => (
-                      <tr key={dep.id} className="hover:bg-[#FCFBF8]">
-                        <td className="py-3 pr-4 font-mono tabular-nums font-semibold text-[#0B172A]">
-                          {dep.payment_reference}
-                        </td>
-                        <td className="py-3 pr-4">
-                          <div className="font-medium text-[#0B172A]">{dep.offering_title}</div>
-                          {dep.rejection_reason && dep.status === 'rejected' && (
-                            <div className="text-[11px] text-[#991B1B] mt-0.5">Reason: {dep.rejection_reason}</div>
-                          )}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
-                          {formatCurrency(dep.submitted_amount, dep.currency)}
-                        </td>
-                        <td className="py-3 pr-4 whitespace-nowrap">
-                          {dep.payment_method_name} ({dep.payment_network})
-                        </td>
-                        <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] max-w-[160px] truncate" title={dep.transaction_hash}>
-                          {dep.transaction_hash}
-                        </td>
-                        <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
-                          {formatDate(dep.created_at)}
-                        </td>
-                        <td className="py-3">
-                          <StatusBadge status={dep.status} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
+          {/* Open Share Offerings & Account Notifications */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Recent Investment Requests */}
-            <section className="lg:col-span-7 bg-white border border-[#E5E8EE] p-6 space-y-4">
+            <section className="lg:col-span-6 bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-3">
-                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Recent Investment Requests</h2>
-                <Link to="/portal/orders" className="text-xs font-semibold text-[#0B172A] hover:underline">
-                  Manage Orders
+                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Available Investment Plans</h2>
+                <Link to="/portal/offerings" className="text-xs font-semibold text-[#0B172A] hover:underline">
+                  View All Plans
                 </Link>
               </div>
-              {(data.recentRequests || []).length === 0 ? (
-                <div className="py-8 text-sm text-[#4A5260] space-y-3">
-                  <p>You have not submitted any share subscription requests yet.</p>
-                  <Link
-                    to="/portal/offerings"
-                    className="inline-block px-4 py-2 text-xs font-semibold bg-[#0B172A] text-white"
-                  >
-                    Explore Available Offerings
-                  </Link>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
-                      <tr>
-                        <th className="py-2.5 pr-4">Reference</th>
-                        <th className="py-2.5 pr-4">Offering</th>
-                        <th className="py-2.5 pr-4 text-right">Shares</th>
-                        <th className="py-2.5 pr-4 text-right">Amount</th>
-                        <th className="py-2.5">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E5E8EE]">
-                      {data.recentRequests.map((r: any) => (
-                        <tr key={r.id}>
-                          <td className="py-3 pr-4 font-mono tabular-nums text-[#0B172A]">{r.request_reference}</td>
-                          <td className="py-3 pr-4">{r.offering_title}</td>
-                          <td className="py-3 pr-4 text-right font-mono tabular-nums">{formatNumber(r.requested_quantity)}</td>
-                          <td className="py-3 pr-4 text-right font-mono tabular-nums">
-                            {formatCurrency(r.total_amount, r.currency)}
-                          </td>
-                          <td className="py-3">
-                            <StatusBadge status={r.status} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+              <div className="divide-y divide-[#E5E8EE]">
+                {(data.availableOfferings || []).slice(0, 4).map((off: any) => (
+                  <div key={off.id} className="py-3 flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[#0B172A]">{off.title}</div>
+                      <div className="text-xs text-[#4A5260] font-mono tabular-nums">
+                        {off.reference_code} · ROI: {formatRoi(off.roi_percent)} ·{' '}
+                        {formatPlanDuration(
+                          off.duration_months,
+                          off.duration_days,
+                          off.duration_hours,
+                          off.duration_unit,
+                          off.duration_value
+                        )}
+                      </div>
+                    </div>
+                    <Link
+                      to={`/portal/offerings?select=${off.id}`}
+                      className="px-3 py-1.5 text-xs font-semibold border border-[#D6DAE2] text-[#0B172A] hover:bg-[#F9F7F2] whitespace-nowrap shrink-0"
+                    >
+                      Invest
+                    </Link>
+                  </div>
+                ))}
+              </div>
             </section>
 
-            {/* Notifications & Recent Activity */}
-            <section className="lg:col-span-5 bg-white border border-[#E5E8EE] p-6 space-y-4">
+            <section className="lg:col-span-6 bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-3">
                 <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Account Notifications</h2>
                 <Link to="/portal/account" className="text-xs font-semibold text-[#0B172A] hover:underline">
@@ -852,96 +1460,6 @@ export function InvestorDashboardPage() {
                   ))}
                 </div>
               )}
-            </section>
-          </div>
-
-          {/* Recent Portfolio Transactions & Available Offerings */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            <section className="lg:col-span-6 bg-white border border-[#E5E8EE] p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E8EE] pb-3">
-                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Recent Ledger Transactions</h2>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleDownloadStatement}
-                    disabled={downloadingStatement}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-                  >
-                    <FileText className="w-3.5 h-3.5 text-[#C9A968]" />
-                    <span>{downloadingStatement ? 'Generating...' : 'Download PDF'}</span>
-                  </button>
-                  <Link
-                    to="/portal/portfolio"
-                    className="text-xs font-semibold text-[#0B172A] hover:underline whitespace-nowrap shrink-0"
-                  >
-                    Portfolio Statements
-                  </Link>
-                </div>
-              </div>
-              {statementError && (
-                <div className="p-2.5 border border-[#991B1B]/30 bg-[#991B1B]/5 text-xs text-[#991B1B]">
-                  {statementError}
-                </div>
-              )}
-              {(data.recentTransactions || []).length === 0 ? (
-                <p className="py-6 text-sm text-[#4A5260]">
-                  No settled ledger transactions exist yet. Share allocations appear here once payment verification is approved.
-                </p>
-              ) : (
-                <div className="divide-y divide-[#E5E8EE]">
-                  {data.recentTransactions.map((tx: any) => (
-                    <div key={tx.id} className="py-3 flex items-center justify-between gap-4 text-xs">
-                      <div>
-                        <div className="font-medium text-[#0B172A]">{tx.description}</div>
-                        <div className="text-[#4A5260] font-mono mt-0.5">
-                          {tx.transaction_reference} · {formatDateTime(tx.occurred_at)}
-                        </div>
-                      </div>
-                      <div
-                        className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
-                          Number(tx.amount) < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
-                        }`}
-                      >
-                        {formatCurrency(tx.amount, tx.currency)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="lg:col-span-6 bg-white border border-[#E5E8EE] p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E5E8EE] pb-3">
-                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Open Share Offerings</h2>
-                <Link to="/portal/offerings" className="text-xs font-semibold text-[#0B172A] hover:underline">
-                  Subscribe
-                </Link>
-              </div>
-              <div className="divide-y divide-[#E5E8EE]">
-                {(data.availableOfferings || []).slice(0, 4).map((off: any) => (
-                  <div key={off.id} className="py-3 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-sm font-semibold text-[#0B172A]">{off.title}</div>
-                      <div className="text-xs text-[#4A5260] font-mono tabular-nums">
-                        {off.reference_code} · ROI: {formatRoi(off.roi_percent)} ·{' '}
-                        {formatPlanDuration(
-                          off.duration_months,
-                          off.duration_days,
-                          off.duration_hours,
-                          off.duration_unit,
-                          off.duration_value
-                        )}
-                      </div>
-                    </div>
-                    <Link
-                      to={`/portal/offerings?select=${off.id}`}
-                      className="px-3 py-1.5 text-xs font-semibold border border-[#D6DAE2] text-[#0B172A] hover:bg-[#F9F7F2] whitespace-nowrap"
-                    >
-                      Select
-                    </Link>
-                  </div>
-                ))}
-              </div>
             </section>
           </div>
         </div>
