@@ -12,6 +12,7 @@ import { migration010KycWalletVerification } from './migrations/010_kyc_wallet_v
 import { migration011OptionalKycDefault } from './migrations/011_optional_kyc_default.ts';
 import { migration012WalletAndAccountFunding } from './migrations/012_wallet_and_account_funding.ts';
 import { migration013ReferralProgram } from './migrations/013_referral_program.ts';
+import { migration014InvestmentMaturityEngine } from './migrations/014_investment_maturity_engine.ts';
 
 const MIGRATIONS: AppMigration[] = [
   migration001InitialSchema,
@@ -27,6 +28,7 @@ const MIGRATIONS: AppMigration[] = [
   migration011OptionalKycDefault,
   migration012WalletAndAccountFunding,
   migration013ReferralProgram,
+  migration014InvestmentMaturityEngine,
 ];
 
 export async function runMigrations(): Promise<string[]> {

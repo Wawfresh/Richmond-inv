@@ -6,8 +6,10 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { getDb } from './server/db/connection.ts';
 import { runMigrations } from './server/db/migrate.ts';
 import { runBootstrapSeed } from './server/db/seed.ts';
+import { processMaturedInvestments } from './server/lib/investmentReturns.ts';
 import { attachSessionUser, requireCsrf } from './server/middleware/auth.ts';
 import { publicRouter } from './server/routes/public.ts';
 import { authRouter } from './server/routes/auth.ts';
@@ -24,6 +26,17 @@ async function bootstrapServer() {
   const dbReady = (async () => {
     await runMigrations();
     await runBootstrapSeed();
+    await processMaturedInvestments(getDb()).catch((err) => {
+      console.error('[RICHMOND-INV] Initial investment maturity sweep warning:', err);
+    });
+    const maturityTimer = setInterval(() => {
+      processMaturedInvestments(getDb()).catch((err) => {
+        console.error('[RICHMOND-INV] Periodic investment maturity sweep warning:', err);
+      });
+    }, 60_000);
+    if (typeof maturityTimer.unref === 'function') {
+      maturityTimer.unref();
+    }
   })().catch((err) => {
     dbReadyError = err instanceof Error ? err : new Error(String(err));
     console.error('Database initialization failed:', err);

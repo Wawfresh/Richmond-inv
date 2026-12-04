@@ -29,6 +29,7 @@ import {
   validatePublicWalletAddress,
 } from '../lib/walletVerification.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
+import { parseDbTimestamp, processMaturedInvestments } from '../lib/investmentReturns.ts';
 import { ensureInvestorReferralCode, getReferralSettings } from '../lib/referrals.ts';
 import { generatePortfolioStatementPdf } from '../lib/pdfStatements.ts';
 import { requireInvestor } from '../middleware/auth.ts';
@@ -119,6 +120,7 @@ investorRouter.get('/dashboard', async (req, res, next) => {
   try {
     const db = getDb();
     const userId = req.authUser!.id;
+    await processMaturedInvestments(db, userId);
 
     const [
       userRow,
@@ -137,6 +139,7 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       latestKycSubmission,
       allocations,
       recentReferralCommissions,
+      latestBalanceFundingTx,
     ] = await Promise.all([
       db('users').where({ id: userId }).select('id', 'email', 'account_status', 'last_login_at', 'created_at').first(),
       db('investor_profiles').where({ user_id: userId }).first(),
@@ -211,13 +214,16 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       db('kyc_submissions').where({ user_id: userId }).orderBy('created_at', 'desc').first(),
       db('share_allocations')
         .join('share_offerings', 'share_allocations.offering_id', 'share_offerings.id')
+        .leftJoin('investment_requests', 'share_allocations.investment_request_id', 'investment_requests.id')
         .where('share_allocations.user_id', userId)
         .orderBy('share_allocations.allocated_at', 'desc')
-        .limit(30)
+        .limit(100)
         .select(
           'share_allocations.*',
           'share_offerings.title as offering_title',
-          'share_offerings.reference_code as offering_reference'
+          'share_offerings.reference_code as offering_reference',
+          'share_offerings.sector as offering_category',
+          'investment_requests.admin_notes as request_admin_notes'
         ),
       db('referral_commissions')
         .join('investor_profiles', 'referral_commissions.source_user_id', 'investor_profiles.user_id')
@@ -232,6 +238,12 @@ investorRouter.get('/dashboard', async (req, res, next) => {
           'investor_profiles.account_number as source_account_number',
           'share_offerings.title as offering_title'
         ),
+      db('portfolio_transactions')
+        .where({ user_id: userId })
+        .whereIn('transaction_type', ['account_credit', 'admin_credit', 'balance_funding', 'cash_deposit'])
+        .where('amount', '>', 0)
+        .orderBy('occurred_at', 'desc')
+        .first(),
     ]);
 
     const totalShareholdings = portfolios.reduce((sum: number, p: any) => sum + Number(p.total_shares || 0), 0);
@@ -333,19 +345,131 @@ investorRouter.get('/dashboard', async (req, res, next) => {
       })
       .sort((a, b) => new Date(b.last_activity_at || 0).getTime() - new Date(a.last_activity_at || 0).getTime());
 
+    const nowMs = Date.now();
+    const runningInvestments = (allocations as any[])
+      .filter((a) => (a.plan_status || 'active') !== 'cancelled')
+      .map((a) => {
+        const startDate = parseDbTimestamp(a.allocated_at) || parseDbTimestamp(a.created_at);
+        const maturesDate = parseDbTimestamp(a.matures_at);
+        const maturedDate = parseDbTimestamp(a.matured_at);
+        const nextPayoutDate = parseDbTimestamp(a.next_payout_at);
+        const status = a.plan_status || 'active';
+
+        let progressPercent = 0;
+        if (status === 'completed') {
+          progressPercent = 100;
+        } else if (startDate && maturesDate) {
+          const totalSpan = Math.max(1, maturesDate.getTime() - startDate.getTime());
+          const elapsed = Math.max(0, nowMs - startDate.getTime());
+          progressPercent = Math.min(100, Math.max(0, Math.round((elapsed / totalSpan) * 100)));
+        }
+
+        const principal = Number(Number(a.total_cost || 0).toFixed(2));
+        const roiPercent = Number(Number(a.roi_percent || 0).toFixed(2));
+        const expectedProfit = Number(Number(a.expected_profit || 0).toFixed(2));
+        const profitCredited = Number(Number(a.profit_credited || 0).toFixed(2));
+
+        return {
+          id: a.id,
+          allocation_reference: a.allocation_reference,
+          offering_id: Number(a.offering_id),
+          offering_title: a.offering_title || 'Investment Plan',
+          offering_reference: a.offering_reference || '',
+          offering_category: a.offering_category || 'Investment Plan',
+          currency: a.currency || 'USD',
+          allocated_quantity: Number(a.allocated_quantity || 0),
+          principal,
+          roi_percent: roiPercent,
+          duration_unit: a.duration_unit || 'month',
+          duration_value: Number(a.duration_value || 1),
+          expected_profit: expectedProfit,
+          profit_credited: profitCredited,
+          total_expected_return: Number((principal + expectedProfit).toFixed(2)),
+          payout_cycles_total: Number(a.payout_cycles_total || 1),
+          payout_cycles_completed: Number(a.payout_cycles_completed || 0),
+          plan_status: status,
+          principal_returned: Boolean(a.principal_returned),
+          allocated_at: startDate ? startDate.toISOString() : a.allocated_at,
+          next_payout_at: nextPayoutDate ? nextPayoutDate.toISOString() : null,
+          matures_at: maturesDate ? maturesDate.toISOString() : null,
+          matured_at: maturedDate ? maturedDate.toISOString() : null,
+          progress_percent: progressPercent,
+        };
+      });
+
+    const activeRunningPlans = runningInvestments.filter((item) => item.plan_status === 'active');
+
     const valuationProfit = Number(
       (withdrawalSummary.effectivePortfolioValue - withdrawalSummary.totalInvestedCapital).toFixed(2)
     );
+    const investmentProfitsEarned = withdrawalSummary.investmentProfitsEarned;
     const totalProfitEarned = Number(
-      (valuationProfit + withdrawalSummary.totalDividendsDistributed + referralProfitEarned).toFixed(2)
+      (
+        investmentProfitsEarned +
+        withdrawalSummary.totalDividendsDistributed +
+        referralProfitEarned +
+        Math.max(0, valuationProfit)
+      ).toFixed(2)
     );
     const totalProfitPercent =
-      withdrawalSummary.totalInvestedCapital > 0
-        ? Number(((totalProfitEarned / withdrawalSummary.totalInvestedCapital) * 100).toFixed(2))
+      withdrawalSummary.activeInvestmentsTotal > 0
+        ? Number(((totalProfitEarned / withdrawalSummary.activeInvestmentsTotal) * 100).toFixed(2))
         : 0;
     const expectedActiveReturn = Number(
-      activeInvestments.reduce((sum, item) => sum + Number(item.expected_profit || 0), 0).toFixed(2)
+      activeRunningPlans.reduce((sum, item) => sum + Number(item.expected_profit || 0), 0).toFixed(2)
     );
+
+    // Determine Last Deposit & Last Withdraw for dashboard summary
+    const depositCandidates: Array<{ amount: number; currency: string; occurredAt: string; reference: string }> = [];
+    for (const dep of recentDeposits as any[]) {
+      if (['approved', 'auto_verified', 'verified', 'completed'].includes(String(dep.status || ''))) {
+        const dt = parseDbTimestamp(dep.created_at);
+        depositCandidates.push({
+          amount: Number(Number(dep.submitted_amount || 0).toFixed(2)),
+          currency: dep.currency || 'USD',
+          occurredAt: dt ? dt.toISOString() : String(dep.created_at || ''),
+          reference: dep.payment_reference || '',
+        });
+      }
+    }
+    if (latestBalanceFundingTx && Number(latestBalanceFundingTx.amount || 0) > 0) {
+      const dt = parseDbTimestamp(latestBalanceFundingTx.occurred_at || latestBalanceFundingTx.created_at);
+      depositCandidates.push({
+        amount: Number(Number(latestBalanceFundingTx.amount || 0).toFixed(2)),
+        currency: latestBalanceFundingTx.currency || 'USD',
+        occurredAt: dt ? dt.toISOString() : String(latestBalanceFundingTx.occurred_at || latestBalanceFundingTx.created_at || ''),
+        reference: latestBalanceFundingTx.transaction_reference || '',
+      });
+    }
+    for (const a of allocations as any[]) {
+      const isCancelled = (a.plan_status || 'active') === 'cancelled';
+      const isFromBalance = String(a.request_admin_notes || '').includes('Settled from investor funded cash balance');
+      if (!isCancelled && !a.payment_submission_id && !isFromBalance && Number(a.total_cost || 0) > 0) {
+        const dt = parseDbTimestamp(a.allocated_at || a.created_at);
+        depositCandidates.push({
+          amount: Number(Number(a.total_cost || 0).toFixed(2)),
+          currency: a.currency || 'USD',
+          occurredAt: dt ? dt.toISOString() : String(a.allocated_at || a.created_at || ''),
+          reference: a.allocation_reference || '',
+        });
+      }
+    }
+    depositCandidates.sort((a, b) => new Date(b.occurredAt || 0).getTime() - new Date(a.occurredAt || 0).getTime());
+    const lastDeposit = depositCandidates.length > 0 ? depositCandidates[0] : null;
+
+    const validWithdrawals = (withdrawals as any[]).filter((w) =>
+      ['pending', 'approved', 'completed'].includes(String(w.status || ''))
+    );
+    const lastWithdrawRow = validWithdrawals.length > 0 ? validWithdrawals[0] : null;
+    const lastWithdraw = lastWithdrawRow
+      ? {
+          amount: Number(Number(lastWithdrawRow.amount || 0).toFixed(2)),
+          currency: lastWithdrawRow.currency || 'USD',
+          status: lastWithdrawRow.status,
+          occurredAt: (parseDbTimestamp(lastWithdrawRow.created_at) || new Date()).toISOString(),
+          reference: lastWithdrawRow.withdrawal_reference || '',
+        }
+      : null;
 
     const mappedReferralCommissions = (recentReferralCommissions as any[]).map((c) => {
       const lastInit = c.source_last_name ? `${String(c.source_last_name).charAt(0).toUpperCase()}.` : '';
@@ -382,18 +506,20 @@ investorRouter.get('/dashboard', async (req, res, next) => {
     }> = [];
 
     for (const a of allocations as any[]) {
+      if ((a.plan_status || 'active') === 'cancelled') continue;
+      const isCompleted = a.plan_status === 'completed';
       activityFeed.push({
         id: `alloc-${a.id}`,
         category: 'investment',
-        typeLabel: 'Active Allocation',
+        typeLabel: isCompleted ? 'Completed Plan' : 'Active Plan',
         title: a.offering_title || 'Investment Plan',
         reference: a.allocation_reference,
-        subtitle: `${Number(a.allocated_quantity || 0).toLocaleString()} shares allocated`,
+        subtitle: `${Number(a.roi_percent || 0)}% ROI · Expected +$${Number(a.expected_profit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         amount: Number(a.total_cost || 0),
         direction: 'neutral',
         currency: a.currency || 'USD',
-        status: 'active',
-        occurredAt: a.allocated_at || a.created_at,
+        status: isCompleted ? 'completed' : 'active',
+        occurredAt: (parseDbTimestamp(a.allocated_at || a.created_at) || new Date()).toISOString(),
       });
     }
 
@@ -494,14 +620,25 @@ investorRouter.get('/dashboard', async (req, res, next) => {
           'balance_adjustment',
           'balance_investment',
           'valuation_update',
+          'investment_profit',
+          'principal_return',
         ].includes(txType)
       ) {
         const amt = Number(tx.amount || 0);
         activityFeed.push({
           id: `tx-${tx.id}`,
-          category: txType === 'valuation_update' ? 'profit' : txType === 'balance_investment' ? 'investment' : 'funding',
+          category:
+            txType === 'valuation_update' || txType === 'investment_profit'
+              ? 'profit'
+              : txType === 'balance_investment' || txType === 'principal_return'
+              ? 'investment'
+              : 'funding',
           typeLabel:
-            txType === 'valuation_update'
+            txType === 'investment_profit'
+              ? 'ROI Profit Credited'
+              : txType === 'principal_return'
+              ? 'Principal Returned'
+              : txType === 'valuation_update'
               ? 'Valuation Update'
               : txType === 'balance_adjustment'
               ? 'Balance Adjustment'
@@ -510,12 +647,12 @@ investorRouter.get('/dashboard', async (req, res, next) => {
               : 'Account Funded',
           title: tx.description || 'Account balance credit',
           reference: tx.transaction_reference,
-          subtitle: tx.offering_title || 'Dashboard Cash Balance',
+          subtitle: tx.offering_title || 'Dashboard Balance',
           amount: Math.abs(amt),
           direction: amt < 0 ? 'out' : 'in',
           currency: tx.currency || 'USD',
           status: 'completed',
-          occurredAt: tx.occurred_at || tx.created_at,
+          occurredAt: (parseDbTimestamp(tx.occurred_at || tx.created_at) || new Date()).toISOString(),
         });
       }
     }
@@ -533,8 +670,16 @@ investorRouter.get('/dashboard', async (req, res, next) => {
         directReferralsCount: Number(directRefRow?.count || 0),
       },
       metrics: {
+        balance: withdrawalSummary.availableBalance,
+        activeInvestments: withdrawalSummary.activeInvestmentsTotal,
+        totalEarnings: totalProfitEarned,
+        totalWithdraw: withdrawalSummary.totalWithdrawn,
+        pendingWithdraw: withdrawalSummary.pendingWithdrawals,
+        lastDeposit,
+        lastWithdraw,
+        investmentProfitsEarned,
         totalInvestedCapital: withdrawalSummary.totalInvestedCapital,
-        activeInvestmentsCount: activeInvestments.length,
+        activeInvestmentsCount: activeRunningPlans.length,
         totalShareholdings,
         portfolioValuation: withdrawalSummary.portfolioValuation,
         effectivePortfolioValue: withdrawalSummary.effectivePortfolioValue,
@@ -554,6 +699,7 @@ investorRouter.get('/dashboard', async (req, res, next) => {
         totalWithdrawn: withdrawalSummary.totalWithdrawn,
         unreadNotificationsCount: Number(unreadRow?.count || 0),
       },
+      runningInvestments,
       activeInvestments,
       activityFeed: activityFeed.slice(0, 40),
       portfolios,
@@ -1238,6 +1384,7 @@ investorRouter.post('/investments/from-balance', async (req, res, next) => {
 
     const db = getDb();
     const userId = req.authUser!.id;
+    await processMaturedInvestments(db, userId);
 
     if (parsed.data.idempotencyKey) {
       const existingReq = await db('investment_requests')
@@ -2225,6 +2372,7 @@ investorRouter.get('/portfolio', async (req, res, next) => {
   try {
     const db = getDb();
     const userId = req.authUser!.id;
+    await processMaturedInvestments(db, userId);
     const profile = await db('investor_profiles').where({ user_id: userId }).first();
 
     const holdings = await db('investor_portfolios')
@@ -2754,6 +2902,7 @@ investorRouter.get('/withdrawals', async (req, res, next) => {
   try {
     const db = getDb();
     const userId = req.authUser!.id;
+    await processMaturedInvestments(db, userId);
     const [withdrawals, summary, payoutMethods, profile] = await Promise.all([
       db('withdrawal_requests').where({ user_id: userId }).orderBy('created_at', 'desc'),
       computeInvestorWithdrawableSummary(db, userId),
@@ -2804,6 +2953,7 @@ investorRouter.post('/withdrawals', async (req, res, next) => {
 
     const db = getDb();
     const userId = req.authUser!.id;
+    await processMaturedInvestments(db, userId);
     const user = await db('users').where({ id: userId }).first();
     const profile = await db('investor_profiles').where({ user_id: userId }).first();
     if (!user || user.account_status !== 'active' || !profile) {

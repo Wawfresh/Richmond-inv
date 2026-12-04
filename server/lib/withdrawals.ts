@@ -2,6 +2,8 @@ import type { Knex } from 'knex';
 
 export interface WithdrawableSummary {
   totalInvestedCapital: number;
+  activeInvestmentsTotal: number;
+  investmentProfitsEarned: number;
   portfolioValuation: number | null;
   effectivePortfolioValue: number;
   cashBalance: number;
@@ -16,9 +18,12 @@ export async function computeInvestorWithdrawableSummary(
   db: Knex | Knex.Transaction,
   userId: number
 ): Promise<WithdrawableSummary> {
-  const [profileRow, portfolios, dividends, withdrawals] = await Promise.all([
+  const [profileRow, portfolios, allocations, dividends, withdrawals] = await Promise.all([
     db('investor_profiles').where({ user_id: userId }).select('cash_balance').first(),
     db('investor_portfolios').where({ user_id: userId }),
+    db('share_allocations')
+      .where({ user_id: userId })
+      .select('plan_status', 'total_cost', 'profit_credited'),
     db('dividend_records').where({ user_id: userId, status: 'distributed' }),
     db('withdrawal_requests').where({ user_id: userId }),
   ]);
@@ -28,6 +33,15 @@ export async function computeInvestorWithdrawableSummary(
     (sum: number, p: any) => sum + Number(p.total_invested_amount || 0),
     0
   );
+
+  const activeInvestmentsTotal = allocations
+    .filter((a: any) => (a.plan_status || 'active') === 'active')
+    .reduce((sum: number, a: any) => sum + Number(a.total_cost || 0), 0);
+
+  const investmentProfitsEarned = allocations
+    .filter((a: any) => (a.plan_status || 'active') !== 'cancelled')
+    .reduce((sum: number, a: any) => sum + Number(a.profit_credited || 0), 0);
+
   const hasExplicitValuations = portfolios.some((p: any) => p.current_unit_valuation !== null);
   const portfolioValuation = hasExplicitValuations
     ? portfolios.reduce(
@@ -40,6 +54,10 @@ export async function computeInvestorWithdrawableSummary(
     : null;
 
   const effectivePortfolioValue = portfolioValuation !== null ? portfolioValuation : totalInvestedCapital;
+  // Principal currently locked inside running active investment plans stays in Active Investments
+  // until plan maturity moves principal + ROI profit cleanly into cash_balance (Balance).
+  const unlockedPortfolioValue = Math.max(0, effectivePortfolioValue - activeInvestmentsTotal);
+
   const totalDividendsDistributed = dividends.reduce(
     (sum: number, d: any) => sum + Number(d.gross_amount || 0),
     0
@@ -53,7 +71,7 @@ export async function computeInvestorWithdrawableSummary(
     .filter((w: any) => w.status === 'pending')
     .reduce((sum: number, w: any) => sum + Number(w.amount || 0), 0);
 
-  const grossWithdrawablePool = cashBalance + effectivePortfolioValue + totalDividendsDistributed;
+  const grossWithdrawablePool = cashBalance + unlockedPortfolioValue + totalDividendsDistributed;
   const availableBalance = Math.max(
     0,
     Number((grossWithdrawablePool - totalWithdrawn - pendingWithdrawals).toFixed(2))
@@ -62,6 +80,8 @@ export async function computeInvestorWithdrawableSummary(
 
   return {
     totalInvestedCapital: Number(totalInvestedCapital.toFixed(2)),
+    activeInvestmentsTotal: Number(activeInvestmentsTotal.toFixed(2)),
+    investmentProfitsEarned: Number(investmentProfitsEarned.toFixed(2)),
     portfolioValuation: portfolioValuation !== null ? Number(portfolioValuation.toFixed(2)) : null,
     effectivePortfolioValue: Number(effectivePortfolioValue.toFixed(2)),
     cashBalance: Number(cashBalance.toFixed(2)),

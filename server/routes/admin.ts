@@ -18,6 +18,7 @@ import {
 } from '../lib/email.ts';
 import { createNotification } from '../lib/notifications.ts';
 import { computeInvestorWithdrawableSummary } from '../lib/withdrawals.ts';
+import { processMaturedInvestments } from '../lib/investmentReturns.ts';
 import { ensureInvestorReferralCode, getReferralSettings } from '../lib/referrals.ts';
 import { containsForbiddenSecretMaterial } from '../lib/walletVerification.ts';
 import {
@@ -56,6 +57,7 @@ function toCsv(rows: Record<string, any>[]): string {
 adminRouter.get('/dashboard', async (_req, res, next) => {
   try {
     const db = getDb();
+    await processMaturedInvestments(db);
 
     const [
       totalInvestors,
@@ -403,6 +405,7 @@ adminRouter.get('/investors/:id', requireAdmin('investors.view'), async (req, re
       res.status(404).json({ error: 'Investor not found.' });
       return;
     }
+    await processMaturedInvestments(db, userId);
     let profile = await db('investor_profiles').where({ user_id: userId }).first();
     if (profile && !profile.referral_code) {
       await ensureInvestorReferralCode(db, userId);
@@ -998,6 +1001,13 @@ adminRouter.post('/clear-balances', requireAdmin('portfolio.manage'), async (req
         updated_at: now,
       });
 
+      await trx('share_allocations')
+        .where({ plan_status: 'active' })
+        .update({
+          plan_status: 'cancelled',
+          next_payout_at: null,
+        });
+
       const fundedProfiles = await trx('investor_profiles').where('cash_balance', '>', 0);
       for (const fp of fundedProfiles) {
         await trx('portfolio_transactions').insert({
@@ -1101,6 +1111,13 @@ adminRouter.post('/investors/:id/clear-balance', requireAdmin('portfolio.manage'
         current_unit_valuation: null,
         updated_at: now,
       });
+
+      await trx('share_allocations')
+        .where({ user_id: userId, plan_status: 'active' })
+        .update({
+          plan_status: 'cancelled',
+          next_payout_at: null,
+        });
 
       if (Number(profile.cash_balance || 0) > 0) {
         await trx('portfolio_transactions').insert({

@@ -64,6 +64,8 @@ export function InvestorDashboardPage() {
   const [copiedRefLink, setCopiedRefLink] = useState(false);
   const [refreshingDashboard, setRefreshingDashboard] = useState(false);
   const [activityTab, setActivityTab] = useState<'all' | 'profits' | 'deposits' | 'withdrawals' | 'ledger'>('all');
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const autoSettledRef = React.useRef<Set<string>>(new Set());
 
   const syncProfileDraft = (p: any) => {
     if (!p) return;
@@ -139,8 +141,16 @@ export function InvestorDashboardPage() {
     setRefreshingDashboard(false);
   };
 
-  const availableBalance = Number(data?.metrics?.availableBalance || 0);
-  const activeInvestments: any[] = data?.activeInvestments || [];
+  const balance = Number(data?.metrics?.balance ?? data?.metrics?.availableBalance ?? 0);
+  const activeInvestmentsTotal = Number(data?.metrics?.activeInvestments ?? 0);
+  const totalEarnings = Number(data?.metrics?.totalEarnings ?? data?.metrics?.totalProfitEarned ?? 0);
+  const totalWithdraw = Number(data?.metrics?.totalWithdraw ?? data?.metrics?.totalWithdrawn ?? 0);
+  const pendingWithdraw = Number(data?.metrics?.pendingWithdraw ?? data?.metrics?.pendingWithdrawals ?? 0);
+  const lastDeposit = data?.metrics?.lastDeposit || null;
+  const lastWithdraw = data?.metrics?.lastWithdraw || null;
+
+  const runningInvestments: any[] = data?.runningInvestments || [];
+  const activeRunningCount = runningInvestments.filter((inv) => inv.plan_status === 'active').length;
   const activityFeed: any[] = data?.activityFeed || [];
   const dividends: any[] = data?.dividends || [];
   const recentReferralCommissions: any[] = data?.recentReferralCommissions || [];
@@ -148,22 +158,56 @@ export function InvestorDashboardPage() {
   const recentRequests: any[] = data?.recentRequests || [];
   const withdrawals: any[] = data?.withdrawals || [];
   const recentTransactions: any[] = data?.recentTransactions || [];
+  const roiProfitTransactions = recentTransactions.filter((tx: any) => tx.transaction_type === 'investment_profit');
 
-  const totalProfitEarned = Number(data?.metrics?.totalProfitEarned || 0);
-  const totalProfitPercent = Number(data?.metrics?.totalProfitPercent || 0);
+  const investmentProfitsEarned = Number(data?.metrics?.investmentProfitsEarned || 0);
   const valuationProfit = Number(data?.metrics?.valuationProfit || 0);
   const dividendsDistributed = Number(data?.metrics?.totalDividendsDistributed || 0);
   const referralProfitEarned = Number(data?.metrics?.referralProfitEarned || 0);
   const expectedActiveReturn = Number(data?.metrics?.expectedActiveReturn || 0);
-  const effectivePortfolioValue = Number(
-    data?.metrics?.effectivePortfolioValue ??
-      data?.metrics?.portfolioValuation ??
-      data?.metrics?.totalInvestedCapital ??
-      0
-  );
 
-  const profitRecordsCount = dividends.length + recentReferralCommissions.length;
+  const profitRecordsCount = roiProfitTransactions.length + dividends.length + recentReferralCommissions.length;
   const depositsOrdersCount = recentDeposits.length + recentRequests.length;
+
+  // Tick live countdown every 15s while there are running plans, and auto-refresh once a plan reaches maturity
+  useEffect(() => {
+    if (activeRunningCount === 0) return;
+    const timer = window.setInterval(() => {
+      setNowTs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [activeRunningCount]);
+
+  useEffect(() => {
+    if (!runningInvestments.length) return;
+    const newlyDue = runningInvestments.find((inv) => {
+      if (inv.plan_status !== 'active') return false;
+      const dueIso = inv.next_payout_at || inv.matures_at;
+      if (!dueIso) return false;
+      const dueMs = new Date(dueIso).getTime();
+      if (!Number.isFinite(dueMs) || nowTs < dueMs) return false;
+      const key = `${inv.id}:${inv.payout_cycles_completed}:${dueIso}`;
+      if (autoSettledRef.current.has(key)) return false;
+      autoSettledRef.current.add(key);
+      return true;
+    });
+    if (newlyDue) {
+      loadDashboard();
+    }
+  }, [nowTs, runningInvestments, loadDashboard]);
+
+  const formatTimeRemaining = (maturesIso: string | null) => {
+    if (!maturesIso) return '—';
+    const diffMs = new Date(maturesIso).getTime() - nowTs;
+    if (diffMs <= 0) return 'Settling...';
+    const totalMinutes = Math.ceil(diffMs / 60_000);
+    const days = Math.floor(totalMinutes / (60 * 24));
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+    const minutes = totalMinutes % 60;
+    if (days > 0) return `${days}d ${hours}h left`;
+    if (hours > 0) return `${hours}h ${minutes}m left`;
+    return `${Math.max(1, minutes)}m left`;
+  };
 
   return (
     <PortalShell portalTitle="Investor Portal" breadcrumbLabel="Dashboard" navItems={INVESTOR_NAV} variant="investor">
@@ -235,111 +279,88 @@ export function InvestorDashboardPage() {
             </div>
           </section>
 
-          {/* Key Financial, Profit & Operational Figures (100% DB-derived) */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="text-xs text-[#4A5260] font-medium">Total Invested Capital</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(data.metrics?.totalInvestedCapital || 0)}
+          {/* Account Financial Summary (Exact 7 Core Metrics in Existing Theme) */}
+          <section className="space-y-4">
+            {/* Row 1: Balance */}
+            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div className="text-xs uppercase tracking-wider text-[#4A5260] font-semibold">Balance</div>
+                <div className="font-mono text-3xl sm:text-4xl font-semibold text-[#0B172A] tabular-nums mt-1.5">
+                  {formatCurrency(balance)}
+                </div>
               </div>
-              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
-                {data.metrics?.activeInvestmentsCount ?? activeInvestments.length} active plan
-                {(data.metrics?.activeInvestmentsCount ?? activeInvestments.length) === 1 ? '' : 's'} ·{' '}
-                {formatNumber(data.metrics?.totalShareholdings || 0)} shares
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-[#4A5260] font-medium">Total Profit Earned</span>
-                {Number(data.metrics?.totalInvestedCapital || 0) > 0 && (
-                  <span
-                    className={`text-xs font-mono font-semibold tabular-nums ${
-                      totalProfitEarned < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
-                    }`}
-                  >
-                    {totalProfitEarned >= 0 ? '+' : ''}
-                    {totalProfitPercent.toFixed(2)}%
-                  </span>
-                )}
-              </div>
-              <div
-                className={`font-mono text-2xl font-semibold tabular-nums mt-2 ${
-                  totalProfitEarned < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
-                }`}
-              >
-                {totalProfitEarned > 0 ? '+' : ''}
-                {formatCurrency(totalProfitEarned)}
-              </div>
-              <div className="text-[11px] text-[#4A5260] mt-1.5 font-mono tabular-nums">
-                Dividends {formatCurrency(dividendsDistributed)} · Valuation{' '}
-                {valuationProfit >= 0 ? '+' : ''}
-                {formatCurrency(valuationProfit)} · Referrals {formatCurrency(referralProfitEarned)}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-[#4A5260] font-medium">Withdrawable Balance</span>
-                <Link to="/portal/withdraw" className="text-xs font-semibold text-[#997837] hover:underline">
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  to="/portal/offerings"
+                  className="px-4 py-2 text-xs font-semibold bg-[#0B172A] text-[#FCFBF8] hover:bg-[#132542] whitespace-nowrap"
+                >
+                  Invest Now
+                </Link>
+                <Link
+                  to="/portal/withdraw"
+                  className="px-4 py-2 text-xs font-semibold border border-[#D6DAE2] text-[#0B172A] hover:border-[#0B172A] whitespace-nowrap"
+                >
                   Withdraw
                 </Link>
               </div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(availableBalance)}
+            </div>
+
+            {/* Row 2: Active Investments | Total Earnings */}
+            <div className="bg-white border border-[#E5E8EE] grid grid-cols-2 divide-x divide-[#E5E8EE]">
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {formatCurrency(activeInvestmentsTotal)}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Active Investments</div>
               </div>
-              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
-                Cash Balance: {formatCurrency(data.metrics?.cashBalance || 0)}
-                {Number(data.metrics?.pendingWithdrawals || 0) > 0
-                  ? ` · In Review: ${formatCurrency(data.metrics.pendingWithdrawals)}`
-                  : ''}
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {formatCurrency(totalEarnings)}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Total Earnings</div>
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="text-xs text-[#4A5260] font-medium">Portfolio Valuation</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(effectivePortfolioValue)}
+            {/* Row 3: Total Withdraw | Pending Withdraw */}
+            <div className="bg-white border border-[#E5E8EE] grid grid-cols-2 divide-x divide-[#E5E8EE]">
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {formatCurrency(totalWithdraw)}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Total Withdraw</div>
               </div>
-              <div className="text-xs text-[#4A5260] mt-1.5">
-                {data.metrics?.portfolioValuation !== null
-                  ? 'Based on authorized unit valuations'
-                  : 'Carrying at verified acquisition cost basis'}
-              </div>
-            </div>
-
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="text-xs text-[#4A5260] font-medium">Expected Plan Returns</div>
-              <div className="font-mono text-2xl font-semibold text-[#997837] tabular-nums mt-2">
-                +{formatCurrency(expectedActiveReturn)}
-              </div>
-              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
-                Projected across active plans
-                {Number(data.metrics?.declaredDividendsPending || 0) > 0
-                  ? ` · Declared: ${formatCurrency(data.metrics.declaredDividendsPending)}`
-                  : ''}
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {formatCurrency(pendingWithdraw)}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Pending Withdraw</div>
               </div>
             </div>
 
-            <div className="bg-white border border-[#E5E8EE] p-5 sm:p-6">
-              <div className="text-xs text-[#4A5260] font-medium">Total Withdrawn &amp; Orders</div>
-              <div className="font-mono text-2xl font-semibold text-[#0B172A] tabular-nums mt-2">
-                {formatCurrency(data.metrics?.totalWithdrawn || 0)}
+            {/* Row 4: Last Deposit | Last Withdraw */}
+            <div className="bg-white border border-[#E5E8EE] grid grid-cols-2 divide-x divide-[#E5E8EE]">
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {lastDeposit ? formatCurrency(lastDeposit.amount, lastDeposit.currency || 'USD') : '$n/a'}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Last Deposit</div>
               </div>
-              <div className="text-xs text-[#4A5260] mt-1.5 font-mono tabular-nums">
-                Completed Orders: {data.metrics?.completedInvestmentsCount ?? 0} · Pending:{' '}
-                {data.metrics?.pendingRequestsCount ?? 0}
+              <div className="p-5 sm:p-6">
+                <div className="font-mono text-xl sm:text-2xl font-semibold text-[#146348] tabular-nums">
+                  {lastWithdraw ? formatCurrency(lastWithdraw.amount, lastWithdraw.currency || 'USD') : '$n/a'}
+                </div>
+                <div className="text-xs sm:text-sm text-[#4A5260] font-medium mt-1.5">Last Withdraw</div>
               </div>
             </div>
           </section>
 
-          {/* Active Investments & Performance */}
+          {/* Active & Completed Investment Plans (Automated Plan Execution & Return Tracking) */}
           <section className="bg-white border border-[#E5E8EE] p-4 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E8EE] pb-3.5">
               <div>
-                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Active Investments</h2>
+                <h2 className="font-serif text-xl font-semibold text-[#0B172A]">Active &amp; Completed Investments</h2>
                 <p className="text-xs text-[#4A5260] mt-0.5">
-                  Live allocated investment plans, principal cost basis, current valuation, and realized profits.
+                  Activated plans run automatically according to their configured ROI and duration and credit returns to your Balance upon maturity.
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -358,13 +379,12 @@ export function InvestorDashboardPage() {
               </div>
             </div>
 
-            {activeInvestments.length === 0 ? (
+            {runningInvestments.length === 0 ? (
               <div className="py-8 text-sm text-[#4A5260] flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <p className="font-medium text-[#0B172A]">No active investment plans allocated yet.</p>
+                  <p className="font-medium text-[#0B172A]">No activated investment plans yet.</p>
                   <p className="text-xs text-[#4A5260]">
-                    Once your deposit or dashboard balance investment is allocated, your active positions and earned
-                    profits appear here automatically.
+                    Once your deposit or balance investment is activated, your running plan progress, maturity countdown, and automatic profit returns appear here.
                   </p>
                 </div>
                 <Link
@@ -380,93 +400,100 @@ export function InvestorDashboardPage() {
                   <thead className="border-b border-[#E5E8EE] text-[#4A5260]">
                     <tr>
                       <th className="py-2.5 pr-4 font-semibold">Investment Plan</th>
-                      <th className="py-2.5 pr-4 text-right font-semibold">Invested Principal</th>
-                      <th className="py-2.5 pr-4 text-right font-semibold">Shares</th>
-                      <th className="py-2.5 pr-4 font-semibold">Target ROI &amp; Term</th>
-                      <th className="py-2.5 pr-4 text-right font-semibold">Current Value</th>
-                      <th className="py-2.5 pr-4 text-right font-semibold">Profit Earned</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Principal</th>
+                      <th className="py-2.5 pr-4 font-semibold">Plan ROI &amp; Duration</th>
+                      <th className="py-2.5 pr-4 text-right font-semibold">Profit Credited</th>
                       <th className="py-2.5 pr-4 text-right font-semibold">Expected Return</th>
-                      <th className="py-2.5 pr-4 font-semibold">Started</th>
+                      <th className="py-2.5 pr-4 font-semibold">Progress &amp; Maturity</th>
                       <th className="py-2.5 font-semibold">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E8EE]">
-                    {activeInvestments.map((inv: any) => (
-                      <tr key={inv.id} className="hover:bg-[#FCFBF8]">
-                        <td className="py-3 pr-4">
-                          <div className="font-semibold text-[#0B172A]">{inv.offering_title}</div>
-                          <div className="text-[11px] text-[#4A5260] font-mono">
-                            {inv.offering_reference} · {inv.offering_category}
-                          </div>
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
-                          {formatCurrency(inv.invested_amount, inv.currency)}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums text-[#0B172A]">
-                          {formatNumber(inv.total_shares)}
-                        </td>
-                        <td className="py-3 pr-4 font-mono tabular-nums text-[#4A5260] whitespace-nowrap">
-                          {formatRoi(inv.expected_roi_percent)} ·{' '}
-                          {formatPlanDuration(
-                            inv.duration_months,
-                            inv.duration_days,
-                            inv.duration_hours,
-                            inv.duration_unit,
-                            inv.duration_value
-                          )}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A]">
-                          {formatCurrency(inv.current_value, inv.currency)}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums">
-                          <div
-                            className={`font-semibold ${
-                              Number(inv.profit_earned) < 0 ? 'text-[#991B1B]' : 'text-[#146348]'
-                            }`}
-                          >
-                            {Number(inv.profit_earned) > 0 ? '+' : ''}
-                            {formatCurrency(inv.profit_earned, inv.currency)}
-                          </div>
-                          {Number(inv.dividends_earned) > 0 && (
-                            <div className="text-[11px] text-[#4A5260]">
-                              Div: {formatCurrency(inv.dividends_earned, inv.currency)}
+                    {runningInvestments.map((inv: any) => {
+                      const isCompleted = inv.plan_status === 'completed';
+                      const startMs = inv.allocated_at ? new Date(inv.allocated_at).getTime() : 0;
+                      const endMs = inv.matures_at ? new Date(inv.matures_at).getTime() : 0;
+                      const liveProgress = isCompleted
+                        ? 100
+                        : startMs > 0 && endMs > startMs
+                        ? Math.min(100, Math.max(0, Math.round(((nowTs - startMs) / (endMs - startMs)) * 100)))
+                        : Number(inv.progress_percent || 0);
+
+                      return (
+                        <tr key={inv.id} className="hover:bg-[#FCFBF8]">
+                          <td className="py-3 pr-4">
+                            <div className="font-semibold text-[#0B172A]">{inv.offering_title}</div>
+                            <div className="text-[11px] text-[#4A5260] font-mono">
+                              {inv.allocation_reference} · Started {formatDateTime(inv.allocated_at)}
                             </div>
-                          )}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-mono tabular-nums text-[#997837] font-semibold">
-                          +{formatCurrency(inv.expected_profit, inv.currency)}
-                        </td>
-                        <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
-                          {formatDate(inv.started_at)}
-                        </td>
-                        <td className="py-3">
-                          <StatusBadge status="active" label="Active" />
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#0B172A] whitespace-nowrap">
+                            {formatCurrency(inv.principal, inv.currency)}
+                          </td>
+                          <td className="py-3 pr-4 font-mono tabular-nums text-[#4A5260] whitespace-nowrap">
+                            <span className="font-semibold text-[#0B172A]">{formatRoi(inv.roi_percent)}</span> ·{' '}
+                            {formatPlanDuration(0, 0, 0, inv.duration_unit, inv.duration_value)}
+                            {Number(inv.payout_cycles_total || 1) > 1 && (
+                              <div className="text-[11px] text-[#4A5260]">
+                                Day {inv.payout_cycles_completed} / {inv.payout_cycles_total} credited
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-right font-mono tabular-nums font-semibold text-[#146348] whitespace-nowrap">
+                            +{formatCurrency(inv.profit_credited, inv.currency)}
+                          </td>
+                          <td className="py-3 pr-4 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-semibold text-[#997837]">
+                              +{formatCurrency(inv.expected_profit, inv.currency)}
+                            </div>
+                            <div className="text-[11px] text-[#4A5260]">
+                              Total {formatCurrency(inv.total_expected_return, inv.currency)}
+                            </div>
+                          </td>
+                          <td className="py-3 pr-4 min-w-[170px]">
+                            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#4A5260] mb-1">
+                              <span>{liveProgress}%</span>
+                              <span>
+                                {isCompleted
+                                  ? `Matured ${formatDate(inv.matured_at || inv.matures_at)}`
+                                  : formatTimeRemaining(inv.matures_at)}
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 bg-[#EFECE3] overflow-hidden">
+                              <div
+                                className={`h-full transition-all duration-300 ${
+                                  isCompleted ? 'bg-[#146348]' : 'bg-[#0B172A]'
+                                }`}
+                                style={{ width: `${liveProgress}%` }}
+                              />
+                            </div>
+                            {inv.matures_at && !isCompleted && (
+                              <div className="text-[10px] font-mono text-[#4A5260] mt-1">
+                                Matures {formatDateTime(inv.matures_at)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 whitespace-nowrap">
+                            <StatusBadge
+                              status={isCompleted ? 'completed' : 'active'}
+                              label={isCompleted ? 'Completed' : 'Running'}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   <tfoot className="border-t border-[#D6DAE2] bg-[#FCFBF8] font-mono tabular-nums text-xs">
                     <tr>
                       <td className="py-3 pr-4 font-sans font-semibold text-[#0B172A]">
-                        Total Active Positions ({activeInvestments.length})
+                        Active Plans ({activeRunningCount}) · Completed ({runningInvestments.length - activeRunningCount})
                       </td>
                       <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
-                        {formatCurrency(
-                          activeInvestments.reduce((s, x) => s + Number(x.invested_amount || 0), 0)
-                        )}
+                        {formatCurrency(activeInvestmentsTotal)}
                       </td>
-                      <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
-                        {formatNumber(activeInvestments.reduce((s, x) => s + Number(x.total_shares || 0), 0))}
-                      </td>
-                      <td className="py-3 pr-4" />
-                      <td className="py-3 pr-4 text-right font-semibold text-[#0B172A]">
-                        {formatCurrency(activeInvestments.reduce((s, x) => s + Number(x.current_value || 0), 0))}
-                      </td>
+                      <td className="py-3 pr-4 text-[11px] text-[#4A5260]">Active Principal</td>
                       <td className="py-3 pr-4 text-right font-semibold text-[#146348]">
-                        {(() => {
-                          const sumP = activeInvestments.reduce((s, x) => s + Number(x.profit_earned || 0), 0);
-                          return `${sumP > 0 ? '+' : ''}${formatCurrency(sumP)}`;
-                        })()}
+                        +{formatCurrency(investmentProfitsEarned)}
                       </td>
                       <td className="py-3 pr-4 text-right font-semibold text-[#997837]">
                         +{formatCurrency(expectedActiveReturn)}
@@ -617,7 +644,13 @@ export function InvestorDashboardPage() {
             {/* Tab 2: Profits, Dividends & Referral Earnings */}
             {activityTab === 'profits' && (
               <div className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-b border-[#E5E8EE] pb-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 border-b border-[#E5E8EE] pb-4 text-xs">
+                  <div>
+                    <div className="text-[#4A5260]">Plan ROI Profits</div>
+                    <div className="font-mono text-lg font-semibold text-[#146348] tabular-nums mt-0.5">
+                      +{formatCurrency(investmentProfitsEarned)}
+                    </div>
+                  </div>
                   <div>
                     <div className="text-[#4A5260]">Distributed Dividends</div>
                     <div className="font-mono text-lg font-semibold text-[#146348] tabular-nums mt-0.5">
@@ -636,16 +669,16 @@ export function InvestorDashboardPage() {
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#4A5260]">Referral Commissions Credited</div>
+                    <div className="text-[#4A5260]">Referral Commissions</div>
                     <div className="font-mono text-lg font-semibold text-[#146348] tabular-nums mt-0.5">
                       +{formatCurrency(referralProfitEarned)}
                     </div>
                   </div>
                 </div>
 
-                {dividends.length === 0 && recentReferralCommissions.length === 0 ? (
+                {roiProfitTransactions.length === 0 && dividends.length === 0 && recentReferralCommissions.length === 0 ? (
                   <p className="py-6 text-sm text-[#4A5260]">
-                    No dividend payouts or referral commission earnings have been recorded yet.
+                    No investment ROI returns, dividend payouts, or referral commission earnings have been recorded yet.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -660,6 +693,27 @@ export function InvestorDashboardPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E5E8EE]">
+                        {roiProfitTransactions.map((tx: any) => (
+                          <tr key={`roi-row-${tx.id}`} className="hover:bg-[#FCFBF8]">
+                            <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">
+                              {formatDateTime(tx.occurred_at)}
+                            </td>
+                            <td className="py-3 pr-4 font-semibold text-[#0B172A]">Plan ROI Profit</td>
+                            <td className="py-3 pr-4">
+                              <div className="font-medium text-[#0B172A]">{tx.description}</div>
+                              <div className="text-[11px] font-mono text-[#4A5260]">
+                                {tx.transaction_reference}
+                                {tx.accounting_reference ? ` · ${tx.accounting_reference}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono font-semibold text-[#146348] tabular-nums">
+                              +{formatCurrency(tx.amount, tx.currency)}
+                            </td>
+                            <td className="py-3">
+                              <StatusBadge status="completed" label="Credited" />
+                            </td>
+                          </tr>
+                        ))}
                         {dividends.map((d: any) => (
                           <tr key={`div-row-${d.id}`} className="hover:bg-[#FCFBF8]">
                             <td className="py-3 pr-4 font-mono text-[11px] text-[#4A5260] whitespace-nowrap">

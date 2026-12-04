@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { generateReference } from './crypto.ts';
+import { computePlanSchedule } from './investmentReturns.ts';
 import { distributeReferralCommissionsTx } from './referrals.ts';
 
 export type CryptoProcessingMode = 'manual' | 'automatic';
@@ -135,6 +136,7 @@ export async function executeShareAllocationTx(
   const allocationRef = generateReference('RINV-ALLOC');
   const txRef = generateReference('RINV-TX');
   const now = new Date();
+  const planSchedule = computePlanSchedule(offering, Number(requestRow.total_amount || 0), now);
 
   await trx('share_allocations').insert({
     allocation_reference: allocationRef,
@@ -148,6 +150,18 @@ export async function executeShareAllocationTx(
     currency: requestRow.currency,
     allocated_by: actorUserId,
     allocated_at: now,
+    plan_status: 'active',
+    roi_percent: planSchedule.roiPercent,
+    duration_unit: planSchedule.durationUnit,
+    duration_value: planSchedule.durationValue,
+    expected_profit: planSchedule.expectedProfit,
+    profit_credited: 0,
+    payout_cycles_total: planSchedule.payoutCyclesTotal,
+    payout_cycles_completed: 0,
+    next_payout_at: planSchedule.nextPayoutAt,
+    matures_at: planSchedule.maturesAt,
+    matured_at: null,
+    principal_returned: false,
   });
 
   const existingPortfolio = await trx('investor_portfolios')
